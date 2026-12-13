@@ -5,6 +5,7 @@ Measured with the self-test (`KS_FORGE_SELFTEST=1`, see CLAUDE.md) on a release 
 | Date | Version | Machine | Start-up to first prompt | 1,000,000 lines (`seq 1 1000000`) | App size |
 |---|---|---|---|---|---|
 | 2026-11-24 | dev build before v0.1.0 | Apple-silicon Mac, macOS 27, zsh with the owner's own startup files | 937 ms cold, 428–434 ms warm | 3.1–3.3 s, WebGL renderer | 8.5 MB (.app) |
+| 2026-12-13 | dev build (next major: workflows, autocomplete, folder tree, command blocks) | Apple-silicon Mac, zsh with the owner's own startup files (2 rounds) | 694 ms cold, 416 ms warm | 2.86–3.45 s, pooled WebGL renderer | 9.39 MiB (.app) |
 | 2026-11-24 | dev build before v0.1.0 | GitHub `macos-15` runner (shared, first start) | 8.0 s | 8.2 s | — |
 | 2026-11-24 | dev build before v0.1.0 | GitHub `windows-2025` runner, installed copy, PowerShell 7 (shared, first start) | 9.1 s | not measured on Windows | — |
 

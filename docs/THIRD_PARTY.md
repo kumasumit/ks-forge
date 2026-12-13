@@ -17,6 +17,8 @@ KS Forge uses these libraries directly. Each brings its own dependencies, under 
 | tauri-plugin-single-instance | MIT OR Apache-2.0 | Windows: a second launch opens a tab |
 | windows | MIT OR Apache-2.0 | Windows: jump list, process list, administrator profiles |
 | objc2, objc2-foundation, objc2-app-kit | MIT | macOS: Dock menu, Finder services, VoiceOver check |
+| notify | MIT OR Apache-2.0 | OS filesystem watching (FSEvents / ReadDirectoryChangesW) for config files and the Project Folder Tree |
+| ignore | MIT OR Unlicense | `.gitignore`-aware streaming file search for the Project Folder Tree |
 | ks-utility | MIT | KS-Suite's shared helpers (first-party) |
 
 ## Interface (`shared/package.json`)

@@ -1,3 +1,8 @@
+# 2026-12-13
+
+* **Creation**: [Next major version plan](plan-next-major.md), [Progress](progress.md), [Issues](issues.md) (prefix `FG`), `specs/budgets.json`, and 9-section English/Hindi user guides (`README.md`, `README.hi.md`) added; `ks-utility` pin moved to `v0.27.0`.
+* **Update**: Phase 0 & Phase 1 (`v0.3.0`) + reconciled next-major work on `dev`: added owner-approved (D2) Rust crates `notify` (`fs_watch.rs`: 250 ms debounced OS watching for root/expanded dirs, `.git`, `settings.json`, and `workflows.json`, paused when hidden/unfocused) and `ignore` (`fs_search.rs`: cancellable streaming fuzzy search over Tauri `Channel`, capped at 500 hits); documented both in [Dependencies](dependencies.md) and `docs/THIRD_PARTY.md`. Upgraded `fs_tree.rs` (500-entry pagination for large dirs, symlink-loop tests, 1 MB text / SVG image preview, platform-delegated `reveal_in_file_manager`), `git_status.rs` (5 s timeout), `FileTree.tsx`, `FileSidebar.tsx`, `FilePreview.tsx` (copy snippet), WebGL Context Pooling (`webglPool.ts`), PTY micro-batching (`pty.rs`), lazy overlays (`App.tsx`), plus reconciled DEV-variant setup and Phase 2–4 foundations. [Settings file](settings-file.md) updated (`sidebarVisible` and productivity keys).
+
 # 2026-11-27
 
 * **Update**: [Releasing](release.md): "DEV, test, approval, production" replaces "build, test, release, no waiting": DEV builds are rehearsals on `dev`; a production tag needs the owner's explicit approval per platform; a new ks-utility only moves the pin.

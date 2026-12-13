@@ -6,6 +6,8 @@ okf_version: "0.2"
 
 * [First version plan](plan.md) - The plan for the suite's modern terminal for macOS and Windows: name, stack with reasons, the first version's features, what waits for later, languages, updates, packaging and the release steps.
 * [Per-platform optimization plan](plan-per-platform.md) - Plan for making each KS Forge build (macOS, Windows) its own app with its own version, tuned to its OS for look, input, performance, packaging, OS integrations and accessibility.
+* [Next major version plan](plan-next-major.md) - Approved architecture for Automated Workflows, Intelligent Autocomplete, Project Folder Tree View, Command Blocks, and performance optimizations.
+* [Progress](progress.md) - The app's checkpoint: current cycle, verified automated checks, and open items.
 
 # Policies
 
@@ -14,6 +16,7 @@ okf_version: "0.2"
 # Reference
 
 * [Settings file](settings-file.md) - Where settings.json lives, every setting with its default, and how the app reads a file that has mistakes.
+* [Issues](issues.md) - The repository's issue ledger (prefix `FG`).
 
 # Playbooks
 

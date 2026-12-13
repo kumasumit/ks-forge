@@ -7,7 +7,7 @@ tags: [settings, json, reference]
 
 # Settings file
 
-One `settings.json`, in the app's config folder: `~/Library/Application Support/com.ks.forge/` on macOS, `%APPDATA%\com.ks.forge\` on Windows. **Open settings file** (command palette, settings screen) opens it in the system's text editor. The app writes the whole file when a setting changes on the settings screen, and applies an outside edit within a second of saving.
+One `settings.json`, in the app's config folder: `~/Library/Application Support/com.ks.forge/` on macOS, `%APPDATA%\com.ks.forge\` on Windows. **Open settings file** (command palette, settings screen) opens it in the system's text editor. The app writes the whole file atomically when a setting changes on the settings screen, and watches for outside edits via OS filesystem events (`notify`, debounced 250 ms, zero idle polling).
 
 ## Reading
 - A file that is not valid JSON is ignored: the app keeps its last good settings and shows "The settings file has a mistake".
@@ -50,5 +50,22 @@ One `settings.json`, in the app's config folder: `~/Library/Application Support/
 | `hiddenProfiles` | `[]` | ids of found shells removed from the list |
 | `keybindings` | `{}` | action id → shortcut (`"cmd+shift+t"`, `"ctrl+alt+left"`, `"mod+d"`); `""` removes a default |
 | `autoUpdate` | `true` | the daily update check |
+| `autocompleteEnabled` | `true` | local context-aware autocomplete |
+| `autocompleteGhost` | `true` | translucent inline ghost suggestion at cursor |
+| `autocompletePopup` | `true` | floating completion popup near cursor |
+| `autocompleteTabAccepts` | `false` | whether `Tab` accepts the popup item (off keeps native shell Tab) |
+| `autocompleteImportShellHistory` | `true` | one-time read-only import of existing shell history on first run |
+| `historyMaxEntries` | `20000` | 500–50000 entries kept in local `history.jsonl` |
+| `sidebarVisible` | `false` | show the Project Folder Tree sidebar on startup (persisted per window/workspace) |
+| `sidebarSide` | `"left"` | `"left"`, `"right"` |
+| `sidebarWidth` | `260` | 180–520 pixels |
+| `treeShowHidden` | `false` | show hidden dotfiles in the project folder tree |
+| `treeRespectGitignore` | `true` | skip `.gitignore` and heavy build folders in project file search |
+| `treeFollowTerminal` | `true` | follow active terminal folder unless pinned |
+| `treePreviewOnClick` | `true` | single-click opens quick file preview |
+| `commandBlocksEnabled` | `true` | show floating command block pill (status, duration, copy output, re-run, save workflow) |
+| `paneMiniHeaders` | `true` | show compact header strip on split panes |
+| `workflowsIncludeBuiltins` | `true` | include curated built-in workflow recipes |
+| `workflowsIncludeProjectRecipes` | `true` | auto-discover project scripts/targets (`package.json`, `Cargo.toml`, `Makefile`, `Justfile`, `.ksforge/workflows.json`) |
 
 Action ids are the list `ACTIONS` in `shared/src/lib/keys.ts` (`newTab`, `splitRight`, `palette`, …); the settings screen's Keyboard section shows each with its shortcut.
