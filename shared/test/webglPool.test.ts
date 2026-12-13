@@ -48,3 +48,22 @@ test("WebglPool does not count failed WebGL attaches", () => {
   assert.equal(pool.acquire(broken), false);
   assert.equal(pool.size, 0);
 });
+
+test("WebglPool caps active contexts at 6 across 12 tabs and restores on focus", () => {
+  const pool = new WebglPool(6);
+  const tabs = Array.from({ length: 12 }, (_, i) => makeOwner(`tab-${i + 1}`));
+  for (const tab of tabs) {
+    assert.equal(pool.acquire(tab), true);
+    assert.ok(pool.size <= 6);
+  }
+  assert.equal(pool.size, 6);
+  // First 6 tabs evicted cleanly, last 6 active.
+  for (let i = 0; i < 6; i++) assert.equal(tabs[i].attached, false);
+  for (let i = 6; i < 12; i++) assert.equal(tabs[i].attached, true);
+
+  // Switching back to tab-1 re-attaches WebGL seamlessly while still capping at 6.
+  assert.equal(pool.acquire(tabs[0]), true);
+  assert.equal(tabs[0].attached, true);
+  assert.equal(tabs[0].attaches, 2);
+  assert.equal(pool.size, 6);
+});

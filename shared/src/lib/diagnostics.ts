@@ -16,10 +16,10 @@ export interface DiagnosticLink {
 const PATTERNS: RegExp[] = [
   // Python traceback: File "/path/to/file.py", line 42
   /File "([^"\n]+)", line (\d+)/g,
-  // MSVC Windows style: C:\dir\file.cpp(42,10) or src\a.cs(12)
-  /([A-Za-z]:\\[^\s:()"'<>|]+\.[A-Za-z0-9]{1,8})\((\d+)(?:,(\d+))?\)/g,
-  // Standard POSIX/relative/Windows path with :line or :line:col (e.g. src/lib/app.ts:42:10)
-  /(?:^|[\s([{"'<>`])((?:[A-Za-z]:\\|\/|\.\.?\/|[A-Za-z0-9_@.-]+\/)[^\s:()"'<>|`]+?\.[A-Za-z0-9]{1,10}):(\d+)(?::(\d+))?/g,
+  // MSVC / TypeScript paren style: C:\dir\file.cpp(42,10), \\wsl.localhost\...\a.rs(12), src/App.tsx(42,10)
+  /(?:^|[\s([{"'<>`])((?:[A-Za-z]:\\|\\\\|\/|\.\.?[\\/]|[A-Za-z0-9_@.-]+[\\/])[^\s:()"'<>|`]+?\.[A-Za-z0-9]{1,10})\((\d+)(?:,(\d+))?\)/g,
+  // Standard POSIX/relative/Windows/UNC path with :line or :line:col (e.g. src/lib/app.ts:42:10)
+  /(?:^|[\s([{"'<>`])((?:[A-Za-z]:\\|\\\\|\/|\.\.?\/|[A-Za-z0-9_@.-]+\/)[^\s:()"'<>|`]+?\.[A-Za-z0-9]{1,10}):(\d+)(?::(\d+))?/g,
 ];
 
 /** Extracts all file:line[:col] links from a single terminal output line. */
@@ -54,6 +54,11 @@ export function extractDiagnosticLinks(line: string): DiagnosticLink[] {
     }
   }
   return found.sort((a, b) => a.start - b.start);
+}
+
+/** Returns true if a terminal output line contains at least one file:line[:col] diagnostic. */
+export function hasDiagnosticLink(line: string): boolean {
+  return extractDiagnosticLinks(line).length > 0;
 }
 
 /** Resolves a diagnostic path against the command block's CWD. */

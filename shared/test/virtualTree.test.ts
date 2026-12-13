@@ -48,8 +48,9 @@ test("sliceViewport keeps constant small slice even on 50,000 rows", () => {
   assert.equal(s.topPad, 992 * 26);
 });
 
-test("relPathFor handles POSIX and Windows drive casing", () => {
+test("relPathFor handles POSIX, Windows drive casing and WSL UNC paths", () => {
   assert.equal(relPathFor("/Users/dev/proj", "/Users/dev/proj/src/a.ts"), "src/a.ts");
   assert.equal(relPathFor("C:\\Code\\App", "c:\\code\\app\\src\\main.rs"), "src/main.rs");
+  assert.equal(relPathFor("\\\\wsl.localhost\\Ubuntu\\home\\me\\repo", "//wsl.localhost/ubuntu/home/me/repo/src/lib.rs"), "src/lib.rs");
   assert.equal(relPathFor("/a/b", "/a/bc/x"), "");
 });

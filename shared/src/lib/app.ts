@@ -183,6 +183,9 @@ export class App {
   private acGen = 0;
   private acTimer = 0;
   private lastRecipeCwd = "";
+  private normalBounds: { x: number; y: number; width: number; height: number } | null = null;
+  private windowFlags = { maximized: false, fullscreen: false };
+  private boundsTimer = 0;
 
   constructor() {
     const platform = guessPlatform();
@@ -326,8 +329,19 @@ export class App {
     }
     this.set({ ready: true });
     this.subscribe(() => this.scheduleSessionSave());
+    const onWindowGeometry = () => {
+      clearTimeout(this.boundsTimer);
+      this.boundsTimer = window.setTimeout(() => {
+        void this.refreshWindowBounds().then((changed) => {
+          if (changed && this.state.ready) this.scheduleSessionSave();
+        });
+      }, 150);
+    };
+    void getCurrentWindow().onMoved(onWindowGeometry);
+    void getCurrentWindow().onResized(onWindowGeometry);
     void this.syncSystem();
     void getCurrentWindow().show();
+    void this.refreshWindowBounds();
     this.scheduleUpdateChecks();
 
     // Deferred background warmups so startup-to-first-prompt stays fast.
@@ -776,6 +790,7 @@ export class App {
   async closeWindow(): Promise<void> {
     const all = [...this.sessions.values()];
     if (!(await this.confirmClose(all))) return;
+    await this.saveSessionNow();
     for (const s of all) s.kill();
     await getCurrentWindow().destroy();
   }
@@ -1248,9 +1263,52 @@ export class App {
     this.sessionTimer = window.setTimeout(() => void this.saveSessionNow(), 600);
   }
 
+  private async refreshWindowBounds(): Promise<boolean> {
+    try {
+      const w = getCurrentWindow();
+      if (await w.isMinimized()) return false;
+      const [maximized, fullscreen, scale, pos, size] = await Promise.all([
+        w.isMaximized(),
+        w.isFullscreen(),
+        w.scaleFactor(),
+        w.outerPosition(),
+        w.innerSize(),
+      ]);
+      const s = scale || 1;
+      const lp = pos.toLogical(s);
+      const ls = size.toLogical(s);
+      let changed =
+        maximized !== this.windowFlags.maximized ||
+        fullscreen !== this.windowFlags.fullscreen;
+      this.windowFlags = { maximized, fullscreen };
+      if (!maximized && !fullscreen && ls.width >= 480 && ls.height >= 300 && lp.x > -30_000 && lp.y > -30_000) {
+        const nextNormal = {
+          x: Math.round(lp.x),
+          y: Math.round(lp.y),
+          width: Math.round(ls.width),
+          height: Math.round(ls.height),
+        };
+        if (
+          !this.normalBounds ||
+          this.normalBounds.x !== nextNormal.x ||
+          this.normalBounds.y !== nextNormal.y ||
+          this.normalBounds.width !== nextNormal.width ||
+          this.normalBounds.height !== nextNormal.height
+        ) {
+          this.normalBounds = nextNormal;
+          changed = true;
+        }
+      }
+      return changed;
+    } catch {
+      return false;
+    }
+  }
+
   layout(): SavedLayout {
     const panes: Record<string, SavedPane> = {};
     for (const [id, s] of this.sessions) panes[id] = { profile: s.profile.id, cwd: s.cwd };
+    const bounds = this.normalBounds ? { ...this.normalBounds, ...this.windowFlags } : undefined;
     return {
       version: 2,
       activeTab: Math.max(0, this.state.tabs.findIndex((x) => x.id === this.state.activeTab)),
@@ -1261,11 +1319,13 @@ export class App {
         pinnedRoot: this.state.sidebarPinnedRoot,
         width: this.state.sidebarWidth,
       },
+      ...(bounds ? { bounds } : {}),
     };
   }
 
   private async saveSessionNow(): Promise<void> {
     if (!this.state.ready || this.state.tabs.length === 0) return;
+    await this.refreshWindowBounds();
     await api.saveSession(this.layout()).catch(() => {});
   }
 
@@ -1287,11 +1347,29 @@ export class App {
       tabs.push({ id: newId("t"), root, active: ids.get(st.active) ?? leaves[0], zoomed: null, title: st.title, icon: st.icon, color: st.color });
     }
     if (tabs.length === 0) return false;
+    if (saved.bounds) {
+      this.normalBounds = {
+        x: saved.bounds.x,
+        y: saved.bounds.y,
+        width: saved.bounds.width,
+        height: saved.bounds.height,
+      };
+      this.windowFlags = {
+        maximized: saved.bounds.maximized,
+        fullscreen: saved.bounds.fullscreen,
+      };
+    }
     const patch: Partial<State> = { tabs, activeTab: tabs[Math.min(saved.activeTab, tabs.length - 1)].id };
     if (saved.sidebar) {
       patch.sidebarOpen = saved.sidebar.open;
       patch.sidebarPinnedRoot = saved.sidebar.pinnedRoot;
       patch.sidebarWidth = saved.sidebar.width;
+      if (saved.sidebar.pinnedRoot) {
+        patch.recentProjects = [
+          saved.sidebar.pinnedRoot,
+          ...this.state.recentProjects.filter((p) => p !== saved.sidebar!.pinnedRoot),
+        ].slice(0, 12);
+      }
     }
     this.set(patch);
     this.focusSoon();

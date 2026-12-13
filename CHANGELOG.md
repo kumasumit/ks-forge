@@ -2,6 +2,12 @@
 
 All notable changes to KS Forge. Versions follow [SemVer](https://semver.org/); the version comes from the git tag.
 
+## [0.4.0] - Unreleased
+
+- **Command Blocks & Error Jump:** added Copy Command action in the block bar, collapsible/foldable command blocks honoring `commandBlockFoldThreshold` (with compact output summary and clean jump across folded blocks), multi-anchor `prevError` / `nextError` navigation directly to diagnostic lines inside failed blocks, and expanded `Cmd+Click` / `Ctrl+Click` `file:line:col` diagnostic link matching (including TypeScript `file(line,col)` and WSL UNC paths) opening Quick Preview scrolled to the exact line.
+- **Windows 11 Snap Layouts & WSL UNC polish:** added native `WM_NCHITTEST` custom maximize-button hit-testing for Windows 11 Snap Layouts (`desktop/windows/src/platform.rs`) and hardened `\\wsl.localhost\...` / `\\wsl$\...` UNC path normalization, directory listing, file preview, root guards, search, and OSC 7 tracking.
+- **Full `session.json` v2 window restore:** persisted and restored window frame bounds, maximized/fullscreen state (safely clamped to active monitor geometry), and sidebar visibility/width/pinned root while keeping `v1` session files backwards-compatible.
+
 ## [0.3.0] - 2026-12-13
 
 - **Project Folder Tree & Quick Preview:** collapsible/resizable project sidebar (`Cmd+B` / `Ctrl+Shift+B`), virtualized lazy folder tree with pagination & symlink-loop protection, `.gitignore`-aware streaming file search (`Cmd+Shift+O` / `Ctrl+Shift+O`), event-driven FS watching (`notify`, paused when hidden/unfocused), async Git status badges & branch header, drag-to-terminal path insert, quick `cd`, Reveal in Finder/Explorer, and built-in Quick File Preview with line numbers & syntax tinting.

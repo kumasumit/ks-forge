@@ -14,7 +14,7 @@ import type { Theme } from "./themes.ts";
 import { folderFromOsc7, ligatureRanges } from "./text.ts";
 import type { Platform } from "./keys.ts";
 import { webglPool, type WebglOwner } from "./webglPool.ts";
-import { findErrorLineOffset, type BlockRecord } from "./blocks.ts";
+import { blockOutputLineCount, findErrorAnchorOffsets, pickNextErrorAnchor, shouldAutoFoldBlock, summarizeBlockLines, type BlockRecord } from "./blocks.ts";
 import { extractDiagnosticLinks, resolveDiagnosticPath } from "./diagnostics.ts";
 
 export interface SessionEvents {
@@ -71,6 +71,10 @@ interface InternalBlock extends BlockRecord {
   outputMarker: IMarker | null;
   endMarker: IMarker | null;
   errorMarker: IMarker | null;
+  errorMarkers: IMarker[];
+  errorDecorations: IDecoration[];
+  foldDecoration: IDecoration | null;
+  userFolded: boolean | null;
 }
 
 let blockSeq = 0;
@@ -120,6 +124,8 @@ export class Session implements WebglOwner {
   private searchResults = { index: -1, count: 0 };
   private onSearchResults: ((index: number, count: number) => void) | null = null;
   private existCache = new Map<string, boolean>();
+  private lastErrorAnchor: number | null = null;
+  private lastErrorViewportY: number | null = null;
 
   constructor(id: string, profile: Profile, cwd: string, settings: Settings, theme: Theme, platform: Platform, events: SessionEvents) {
     this.id = id;
@@ -322,13 +328,11 @@ export class Session implements WebglOwner {
     if (visible) {
       webglPool.acquire(this);
       this.scheduleFit();
-    } else {
-      webglPool.release(this.id);
     }
   }
 
   /** Puts the terminal into `host` (a pane), opening it and starting the shell the first time. */
-  attach(host: HTMLElement): void {
+  attach(host: HTMLElement, visible = true): void {
     if (this.host === host && this.element.parentElement === host) return;
     if (this.host) this.resizeObserver.unobserve(this.host);
     this.host = host;
@@ -337,12 +341,12 @@ export class Session implements WebglOwner {
     if (!this.opened) {
       this.opened = true;
       this.term.open(this.element);
-      webglPool.acquire(this);
+      if (visible) webglPool.acquire(this);
       this.applyLigatures();
       this.fitNow();
       void this.start();
     } else {
-      webglPool.acquire(this);
+      if (visible) webglPool.acquire(this);
       this.scheduleFit();
     }
   }
@@ -358,19 +362,101 @@ export class Session implements WebglOwner {
   }
 
   get blocks(): readonly BlockRecord[] {
-    return this._blocks.map((b) => ({
-      ...b,
-      promptLine: b.promptMarker && !b.promptMarker.isDisposed ? b.promptMarker.line : b.promptLine,
-      outputLine: b.outputMarker && !b.outputMarker.isDisposed ? b.outputMarker.line : b.outputLine,
-      endLine: b.endMarker && !b.endMarker.isDisposed ? b.endMarker.line : b.endLine,
-      errorLine: b.errorMarker && !b.errorMarker.isDisposed ? b.errorMarker.line : b.errorLine,
-    }));
+    return this._blocks.map((b) => {
+      const promptLine = b.promptMarker && !b.promptMarker.isDisposed ? b.promptMarker.line : b.promptLine;
+      const outputLine = b.outputMarker && !b.outputMarker.isDisposed ? b.outputMarker.line : b.outputLine;
+      const endLine = b.endMarker && !b.endMarker.isDisposed ? b.endMarker.line : b.endLine;
+      const liveAnchors = b.errorMarkers.filter((m) => !m.isDisposed).map((m) => m.line);
+      const errorAnchors = liveAnchors.length > 0 ? liveAnchors : b.errorAnchors;
+      const errorLine = errorAnchors[0] ?? (b.errorMarker && !b.errorMarker.isDisposed ? b.errorMarker.line : b.errorLine);
+      return {
+        ...b,
+        promptLine,
+        outputLine,
+        endLine,
+        lineCount: blockOutputLineCount(outputLine, endLine),
+        errorLine,
+        errorAnchors,
+      };
+    });
   }
 
   /** Returns the latest completed command block (or null). */
   get latestBlock(): BlockRecord | null {
     const list = this.blocks;
     return list.length > 0 ? list[list.length - 1] : null;
+  }
+
+  /** Toggles collapsed/folded state on a completed command block and anchors viewport cleanly. */
+  toggleBlockFold(blockId: string): boolean {
+    const b = this._blocks.find((x) => x.id === blockId);
+    if (!b) return false;
+    b.folded = !b.folded;
+    b.userFolded = b.folded;
+    this.applyFoldDecoration(b);
+    const promptLine = b.promptMarker && !b.promptMarker.isDisposed ? b.promptMarker.line : b.promptLine;
+    const outputLine = b.outputMarker && !b.outputMarker.isDisposed ? b.outputMarker.line : b.outputLine;
+    if (b.folded) {
+      this.term.scrollToLine(Math.max(0, promptLine));
+    } else {
+      this.term.scrollToLine(Math.max(0, outputLine - 1));
+    }
+    this.events.changed();
+    return b.folded;
+  }
+
+  /** Returns a compact head/tail summary for a collapsed command block. */
+  getBlockPreviewLines(blockId: string): { head: string[]; tail: string[]; hiddenCount: number } {
+    const b = this._blocks.find((x) => x.id === blockId);
+    if (!b) return { head: [], tail: [], hiddenCount: 0 };
+    const start = b.outputMarker && !b.outputMarker.isDisposed ? b.outputMarker.line : b.outputLine;
+    const end = b.endMarker && !b.endMarker.isDisposed ? b.endMarker.line : this.term.buffer.active.baseY + this.term.buffer.active.cursorY;
+    const buf = this.term.buffer.active;
+    const from = Math.max(0, start);
+    const to = Math.min(buf.length, end);
+    const lines: string[] = [];
+    if (to - from <= 400) {
+      for (let y = from; y < to; y++) lines.push(buf.getLine(y)?.translateToString(true) ?? "");
+      return summarizeBlockLines(lines);
+    }
+    for (let y = from; y < from + 100; y++) lines.push(buf.getLine(y)?.translateToString(true) ?? "");
+    const tailSample: string[] = [];
+    for (let y = to - 100; y < to; y++) tailSample.push(buf.getLine(y)?.translateToString(true) ?? "");
+    const headSum = summarizeBlockLines(lines, 2, 0);
+    const tailSum = summarizeBlockLines(tailSample, 0, 1);
+    const total = Math.max(0, to - from);
+    return {
+      head: headSum.head,
+      tail: tailSum.tail,
+      hiddenCount: Math.max(0, total - headSum.head.length - tailSum.tail.length),
+    };
+  }
+
+  private applyFoldDecoration(b: InternalBlock): void {
+    b.foldDecoration?.dispose();
+    b.foldDecoration = null;
+    if (b.folded && b.promptMarker && !b.promptMarker.isDisposed) {
+      const dec = this.term.registerDecoration({
+        marker: b.promptMarker,
+        x: 0,
+        width: 1,
+        layer: "top",
+        overviewRulerOptions: { color: "#7aa7ff", position: "left" },
+      });
+      if (dec) {
+        dec.onRender((el) => el.classList.add("folded-block-mark"));
+        b.foldDecoration = dec;
+      }
+    }
+  }
+
+  private disposeBlock(b: InternalBlock): void {
+    b.outputMarker?.dispose();
+    b.endMarker?.dispose();
+    b.errorMarker?.dispose();
+    for (const m of b.errorMarkers) m.dispose();
+    for (const d of b.errorDecorations) d.dispose();
+    b.foldDecoration?.dispose();
   }
 
   /** Extracts plain text output of `block` from xterm's scrollback buffer. */
@@ -485,7 +571,10 @@ export class Session implements WebglOwner {
     this.atPrompt = false;
     this.pendingInput = "";
     this.prompts = [];
+    for (const b of this._blocks) this.disposeBlock(b);
     this._blocks = [];
+    this.lastErrorAnchor = null;
+    this.lastErrorViewportY = null;
     try {
       this.ptyId = await api.spawn(
         {
@@ -593,6 +682,20 @@ export class Session implements WebglOwner {
     if (fontChanged && this.webgl) {
       this.webgl.clearTextureAtlas();
     }
+    let blocksChanged = false;
+    for (const b of this._blocks) {
+      if (b.userFolded !== null) continue;
+      const out = b.outputMarker && !b.outputMarker.isDisposed ? b.outputMarker.line : b.outputLine;
+      const end = b.endMarker && !b.endMarker.isDisposed ? b.endMarker.line : b.endLine;
+      const count = blockOutputLineCount(out, end);
+      const nextFold = shouldAutoFoldBlock(count, settings.commandBlockFoldThreshold);
+      if (b.folded !== nextFold) {
+        b.folded = nextFold;
+        this.applyFoldDecoration(b);
+        blocksChanged = true;
+      }
+    }
+    if (blocksChanged) this.events.changed();
     this.scheduleFit();
   }
 
@@ -683,14 +786,21 @@ export class Session implements WebglOwner {
         inputCol: this.inputStartCol,
         outputLine: outputMarker ? outputMarker.line : absY,
         endLine: absY,
+        lineCount: 0,
+        folded: false,
         startedAt: this.commandStart,
         finishedAt: 0,
         exitCode: null,
         errorLine: null,
+        errorAnchors: [],
         promptMarker,
         outputMarker,
         endMarker: null,
         errorMarker: null,
+        errorMarkers: [],
+        errorDecorations: [],
+        foldDecoration: null,
+        userFolded: null,
       };
     } else if (kind === "D") {
       const code = Number(arg) || 0;
@@ -706,26 +816,62 @@ export class Session implements WebglOwner {
         blk.endLine = endY;
         blk.finishedAt = now;
         blk.exitCode = code;
+        const outStart = blk.outputMarker && !blk.outputMarker.isDisposed ? blk.outputMarker.line : blk.outputLine;
+        blk.lineCount = blockOutputLineCount(outStart, endY);
+        blk.folded = shouldAutoFoldBlock(blk.lineCount, this.settings.commandBlockFoldThreshold);
+        if (blk.folded) this.applyFoldDecoration(blk);
         if (code !== 0) {
-          const outStart = blk.outputMarker && !blk.outputMarker.isDisposed ? blk.outputMarker.line : blk.outputLine;
+          const maxEnd = Math.min(buf.length, endY);
+          const total = Math.max(0, maxEnd - outStart);
           const sample: string[] = [];
-          for (let y = outStart; y < Math.min(buf.length, endY) && sample.length < 400; y++) {
-            sample.push(buf.getLine(y)?.translateToString(true) ?? "");
+          const lineIndices: number[] = [];
+          const pushRow = (y: number) => {
+            const lineObj = buf.getLine(y);
+            const text = lineObj?.translateToString(true) ?? "";
+            if (lineObj?.isWrapped && sample.length > 0) {
+              sample[sample.length - 1] += text;
+            } else {
+              sample.push(text);
+              lineIndices.push(y);
+            }
+          };
+          if (total <= 4000) {
+            for (let y = outStart; y < maxEnd; y++) pushRow(y);
+          } else {
+            for (let y = outStart; y < outStart + 1000; y++) pushRow(y);
+            for (let y = maxEnd - 3000; y < maxEnd; y++) pushRow(y);
           }
-          const off = findErrorLineOffset(sample);
-          if (off >= 0) {
-            const targetLine = outStart + off;
-            blk.errorLine = targetLine;
-            const relOffset = targetLine - (buf.baseY + buf.cursorY);
-            blk.errorMarker = this.term.registerMarker(relOffset) ?? null;
+          const offsets = findErrorAnchorOffsets(sample);
+          const cursorAbsY = buf.baseY + buf.cursorY;
+          for (const off of offsets.slice(0, 40)) {
+            const targetLine = lineIndices[off];
+            if (targetLine === undefined) continue;
+            blk.errorAnchors.push(targetLine);
+            const marker = this.term.registerMarker(targetLine - cursorAbsY);
+            if (marker) {
+              blk.errorMarkers.push(marker);
+              if (!blk.errorMarker) blk.errorMarker = marker;
+              const dec = this.term.registerDecoration({
+                marker,
+                x: 0,
+                width: 1,
+                layer: "top",
+                overviewRulerOptions: { color: "#f0607a", position: "right" },
+              });
+              if (dec) {
+                dec.onRender((el) => el.classList.add("error-anchor-mark"));
+                blk.errorDecorations.push(dec);
+              }
+            }
           }
+          if (blk.errorAnchors.length > 0) blk.errorLine = blk.errorAnchors[0];
+          this.lastErrorAnchor = null;
+          this.lastErrorViewportY = null;
         }
         this._blocks.push(blk);
         if (this._blocks.length > MAX_BLOCKS) {
           const old = this._blocks.shift();
-          old?.outputMarker?.dispose();
-          old?.endMarker?.dispose();
-          old?.errorMarker?.dispose();
+          if (old) this.disposeBlock(old);
         }
         this.activeBlock = null;
         this.events.commandFinished({
@@ -761,27 +907,58 @@ export class Session implements WebglOwner {
     return true;
   }
 
-  /** Scrolls to the previous (-1) or next (+1) prompt. */
+  /** Scrolls to the previous (-1) or next (+1) prompt, jumping cleanly across folded/long blocks. */
   jumpPrompt(dir: -1 | 1): void {
     const top = this.term.buffer.active.viewportY;
-    const lines = this.prompts.filter((m) => !m.isDisposed).map((m) => m.line);
-    const target = dir < 0 ? [...lines].reverse().find((l) => l < top) : lines.find((l) => l > top);
+    const promptLines = this.prompts.filter((m) => !m.isDisposed).map((m) => m.line);
+    const blockLines = this.blocks.map((b) => b.promptLine);
+    const lines = [...new Set([...promptLines, ...blockLines])].sort((a, b) => a - b);
+    if (dir > 0) {
+      const insideFolded = this.blocks.find((b) => b.folded && top >= b.promptLine && top < b.endLine);
+      const minAfter = insideFolded ? Math.max(top, insideFolded.endLine - 1) : top;
+      const target = lines.find((l) => l > minAfter) ?? lines.find((l) => l > top);
+      if (target !== undefined) this.term.scrollToLine(target);
+      else this.term.scrollToBottom();
+      return;
+    }
+    const target = [...lines].reverse().find((l) => l < top);
     if (target !== undefined) this.term.scrollToLine(target);
-    else if (dir > 0) this.term.scrollToBottom();
   }
 
-  /** Scrolls to the previous (-1) or next (+1) failed command or matching error line. */
+  /** Scrolls directly to a specific line with brief context above it. */
+  jumpToLine(line: number): void {
+    this.term.scrollToLine(Math.max(0, line - 2));
+  }
+
+  /** Scrolls to the previous (-1) or next (+1) diagnostic error anchor line across failed blocks. */
   jumpError(dir: -1 | 1): boolean {
-    const top = this.term.buffer.active.viewportY;
-    const lines = this.blocks
-      .filter((b) => b.exitCode !== null && b.exitCode !== 0)
-      .map((b) => (b.errorLine !== null ? b.errorLine : b.promptLine));
-    const target = dir < 0 ? [...lines].reverse().find((l) => l < top) : lines.find((l) => l > top);
-    if (target !== undefined) {
-      this.term.scrollToLine(Math.max(0, target - 1));
-      return true;
+    const anchorSet = new Set<number>();
+    for (const b of this.blocks) {
+      if (b.exitCode === null || b.exitCode === 0) continue;
+      if (b.errorAnchors.length > 0) {
+        for (const a of b.errorAnchors) anchorSet.add(a);
+      } else if (b.errorLine !== null) {
+        anchorSet.add(b.errorLine);
+      } else {
+        anchorSet.add(b.promptLine);
+      }
     }
-    return false;
+    const anchors = [...anchorSet].sort((a, b) => a - b);
+    const buf = this.term.buffer.active;
+    const cursorAbsY = buf.baseY + buf.cursorY;
+    const target = pickNextErrorAnchor(
+      anchors,
+      buf.viewportY,
+      this.lastErrorAnchor,
+      this.lastErrorViewportY,
+      dir,
+      cursorAbsY,
+    );
+    if (target === null) return false;
+    this.term.scrollToLine(Math.max(0, target - 2));
+    this.lastErrorAnchor = target;
+    this.lastErrorViewportY = buf.viewportY;
+    return true;
   }
 
   async paste(text: string): Promise<void> {
@@ -855,6 +1032,8 @@ export class Session implements WebglOwner {
 
   dispose(): void {
     webglPool.release(this.id);
+    for (const b of this._blocks) this.disposeBlock(b);
+    this._blocks = [];
     this.kill();
     this.resizeObserver.disconnect();
     if (this.fitFrame) cancelAnimationFrame(this.fitFrame);

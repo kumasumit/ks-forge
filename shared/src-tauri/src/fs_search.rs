@@ -116,8 +116,9 @@ pub fn search_files_stream(
     my_gen: u64,
     mut on_batch: impl FnMut(SearchBatch),
 ) {
-    let root = Path::new(opts.root);
-    if !root.is_dir() || opts.query.trim().is_empty() {
+    let norm_root = crate::fs_tree::normalize_fs_path(opts.root);
+    let root = Path::new(&norm_root);
+    if norm_root.is_empty() || crate::fs_tree::is_unc_server_only(&norm_root) || !root.is_dir() || opts.query.trim().is_empty() {
         on_batch(SearchBatch { hits: Vec::new(), done: true });
         return;
     }

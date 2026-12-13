@@ -59,9 +59,9 @@ export function relPathFor(repoRoot: string, fullPath: string): string {
   const full = fullPath.replace(/\\/g, "/").replace(/\/+$/, "");
   if (full === root) return "";
   const prefix = root + "/";
-  // Case-insensitive match on Windows drive paths.
+  // Case-insensitive match on Windows drive and UNC paths.
   if (full.startsWith(prefix)) return full.slice(prefix.length);
-  if (/^[A-Za-z]:\//.test(root) && full.toLowerCase().startsWith(prefix.toLowerCase())) {
+  if ((/^[A-Za-z]:\//.test(root) || root.startsWith("//")) && full.toLowerCase().startsWith(prefix.toLowerCase())) {
     return full.slice(prefix.length);
   }
   return "";

@@ -94,6 +94,7 @@ export interface Settings {
   treePreviewOnClick: boolean;
   // Command blocks, workflows & panes
   commandBlocksEnabled: boolean;
+  commandBlockFoldThreshold: number;
   paneMiniHeaders: boolean;
   workflowsIncludeBuiltins: boolean;
   workflowsIncludeProjectRecipes: boolean;
@@ -211,6 +212,7 @@ export function defaults(platform: Platform): Settings {
     treeFollowTerminal: true,
     treePreviewOnClick: true,
     commandBlocksEnabled: true,
+    commandBlockFoldThreshold: 80,
     paneMiniHeaders: true,
     workflowsIncludeBuiltins: true,
     workflowsIncludeProjectRecipes: true,
@@ -225,6 +227,7 @@ export const LIMITS = {
   backgroundOpacity: [0.5, 1],
   sidebarWidth: [180, 520],
   historyMaxEntries: [500, 50000],
+  commandBlockFoldThreshold: [0, 10000],
 } as const;
 
 export function profileFromShell(s: FoundShell): Profile {
@@ -309,6 +312,7 @@ export function normalize(raw: unknown, found: FoundShell[], platform: Platform)
   take("sidebarSide", (v) => v === "left" || v === "right");
   take("sidebarWidth", inRange(...LIMITS.sidebarWidth), (v) => Math.round(v as number));
   take("historyMaxEntries", inRange(...LIMITS.historyMaxEntries), (v) => Math.round(v as number));
+  take("commandBlockFoldThreshold", inRange(...LIMITS.commandBlockFoldThreshold), (v) => Math.round(v as number));
   take("optionAsMeta", (v) => v === "none" || v === "left" || v === "right" || v === "both");
   // v0.1.0 had one switch for both Option keys.
   if (!("optionAsMeta" in src) && src.optionIsMeta === true) out.optionAsMeta = "both";

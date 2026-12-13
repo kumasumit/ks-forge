@@ -169,6 +169,8 @@ export const api = {
   setBlur: (on: boolean) => invoke<void>("window_set_blur", { on }),
   screenReaderActive: () => invoke<boolean>("screen_reader_active"),
   runElevated: (profile: string) => invoke<boolean>("run_elevated", { profile }),
+  setMaxButtonRect: (left: number, top: number, right: number, bottom: number) =>
+    invoke<void>("window_max_button_rect", { left, top, right, bottom }),
   platformCheck: () => invoke<string>("selftest_platform"),
   readSettings: () => invoke<string | null>("settings_read"),
   writeSettings: (text: string) => invoke<void>("settings_write", { text }),

@@ -84,8 +84,9 @@ fn git_cmd(cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
 }
 
 pub fn status(dir_path: &str) -> GitSummary {
-    let path = Path::new(dir_path);
-    if !path.is_dir() {
+    let norm = crate::fs_tree::normalize_fs_path(dir_path);
+    let path = Path::new(&norm);
+    if norm.is_empty() || crate::fs_tree::is_unc_server_only(&norm) || !path.is_dir() {
         return GitSummary::default();
     }
     let Some(root_bytes) = git_cmd(path, &["rev-parse", "--show-toplevel"]) else {
@@ -204,8 +205,9 @@ fn record_file(summary: &mut GitSummary, rel: &str, badge: &str) {
 
 /// Fetches local/remote branches, tags, remotes and changed files for autocomplete & workflow params.
 pub fn refs(dir_path: &str) -> GitRefs {
-    let path = Path::new(dir_path);
-    if !path.is_dir() {
+    let norm = crate::fs_tree::normalize_fs_path(dir_path);
+    let path = Path::new(&norm);
+    if norm.is_empty() || crate::fs_tree::is_unc_server_only(&norm) || !path.is_dir() {
         return GitRefs::default();
     }
     let mut out = GitRefs::default();

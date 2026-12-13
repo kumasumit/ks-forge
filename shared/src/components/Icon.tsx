@@ -6,6 +6,7 @@ import {
   CaseSensitive, WholeWord, Regex, Columns2, Rows2, Command, Palette, Keyboard, User, Minus, Square, Accessibility,
   Monitor, RefreshCw, Info, Trash2, Copy, Download, Upload, TriangleAlert, Check, FileText, Maximize2, PanelLeft,
   Pin, PinOff, Play, Sparkles, History, Eye, EyeOff, ExternalLink, Pencil, Radio, Undo2, Layers, CornerDownRight,
+  ChevronsDownUp, ChevronsUpDown, ChevronUp, ClipboardCopy,
   type LucideIcon,
 } from "lucide-react";
 
@@ -22,6 +23,7 @@ const ICONS: Record<string, LucideIcon> = {
   "triangle-alert": TriangleAlert, check: Check, "file-text": FileText, "maximize-2": Maximize2, "panel-left": PanelLeft,
   pin: Pin, "pin-off": PinOff, play: Play, sparkles: Sparkles, history: History, eye: Eye, "eye-off": EyeOff,
   "external-link": ExternalLink, pencil: Pencil, radio: Radio, "undo-2": Undo2, layers: Layers, "corner-down-right": CornerDownRight,
+  "chevrons-down-up": ChevronsDownUp, "chevrons-up-down": ChevronsUpDown, "chevron-up": ChevronUp, "clipboard-copy": ClipboardCopy,
 };
 
 export function Icon({ name, size = 15, className }: { name: string; size?: number; className?: string }) {

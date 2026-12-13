@@ -15,10 +15,12 @@ test("an empty file gives the defaults and the found shells", () => {
 });
 
 test("wrong values take their defaults and are reported", () => {
-  const { settings, problems } = normalize({ fontSize: 400, theme: 3, cursorStyle: "box", padding: 4.6, profiles: [{ id: "x" }] }, [zsh], "macos");
+  const { settings, problems } = normalize({ fontSize: 400, theme: 3, cursorStyle: "box", padding: 4.6, commandBlockFoldThreshold: -5, profiles: [{ id: "x" }] }, [zsh], "macos");
   assert.equal(settings.fontSize, 13);
   assert.equal(settings.padding, 5);
-  assert.deepEqual(problems.sort(), ["cursorStyle", "fontSize", "profiles", "theme"]);
+  assert.equal(settings.commandBlockFoldThreshold, 80);
+  assert.deepEqual(problems.sort(), ["commandBlockFoldThreshold", "cursorStyle", "fontSize", "profiles", "theme"]);
+  assert.equal(normalize({ commandBlockFoldThreshold: 0 }, [], "macos").settings.commandBlockFoldThreshold, 0);
 });
 
 test("a hidden found shell stays hidden, and a user profile keeps its place", () => {

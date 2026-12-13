@@ -7,7 +7,9 @@ import { app } from "./app.ts";
 import { leaves } from "./layout.ts";
 import { api, ipcStats } from "./tauri.ts";
 import { getAllWebviewWindows } from "@tauri-apps/api/webviewWindow";
-import { parseLayout } from "./layoutStore.ts";
+import { clampWindowBounds, parseLayout } from "./layoutStore.ts";
+import { extractDiagnosticLinks, resolveDiagnosticPath } from "./diagnostics.ts";
+import { webglPool } from "./webglPool.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -50,7 +52,8 @@ export async function runSelfTest(): Promise<void> {
     // A first PowerShell start on a fresh Windows machine can take a while.
     await until("first prompt", () => !!app.sessions.get(pane)!.cwd, 60000);
     const firstPromptMs = await invoke<number>("app_uptime_ms");
-    step(`renderer=${app.sessions.get(pane)!.renderer}`);
+    const initialRenderer = app.sessions.get(pane)!.renderer;
+    step(`renderer=${initialRenderer}`);
     const cmd = info.platform === "windows" ? "echo ksforge-%NUMBER_OF_PROCESSORS%x & echo ksforge-ok\r" : "echo ksforge-$((6*7))\r";
     const want = info.platform === "windows" ? "ksforge-ok" : "ksforge-42";
     await sleep(1500);
@@ -179,6 +182,72 @@ export async function runSelfTest(): Promise<void> {
     const histHits = await api.historyQuery("echo ksforge-hist", cwd, 5, true);
     if (!histHits.some((h) => h.command === "echo ksforge-hist-check")) throw new Error("history query missed recorded command");
     step("tree, workflows and autocomplete ok");
+
+    // 11. Command blocks: capture, auto-fold threshold, Copy/Collapse/Expand, error anchor jump,
+    //     diagnostic link line jump, session v1->v2 bounds clamp, and 10+ tab WebGL pooling.
+    const sess = app.sessions.get(pane)!;
+    app.updateSettings({ commandBlockFoldThreshold: 12 });
+    const prevBlocks = sess.blocks.length;
+    const diagCmd =
+      info.platform === "windows"
+        ? `cmd /c "for /L %i in (1,1,15) do @(echo selftest line %i) & echo error: selftest block failure & echo ${info.settingsPath}:2:1 & exit /b 2"\r`
+        : `sh -c 'i=1; while [ $i -le 15 ]; do echo "selftest line $i"; i=$((i+1)); done; echo "error: selftest block failure"; printf "File \\"%s\\", line 2\\n" "'"${info.settingsPath}"'"; exit 2'\r`;
+    await api.write(sess.ptyId!, diagCmd);
+    await until("failed folded command block", () => sess.blocks.length > prevBlocks);
+    const blk = sess.blocks[sess.blocks.length - 1];
+    if (blk.exitCode === 0) throw new Error("expected non-zero failed command block");
+    if (blk.lineCount < 12) throw new Error(`expected >= 12 block output lines, got ${blk.lineCount}`);
+    if (!blk.folded) throw new Error("expected block to auto-fold at threshold 12");
+    if (!sess.getBlockOutput(blk.id).includes("error: selftest block failure")) throw new Error("block output missing failure marker");
+    if (blk.errorAnchors.length === 0 || blk.errorLine === null) throw new Error("failed block missing diagnostic error anchor");
+    if (sess.toggleBlockFold(blk.id) !== false) throw new Error("block unfold failed");
+    if (sess.toggleBlockFold(blk.id) !== true) throw new Error("block re-fold failed");
+    if (!sess.jumpError(-1)) throw new Error("jumpError failed to scroll to error anchor");
+
+    const diagLinks = extractDiagnosticLinks(`File "${info.settingsPath}", line 2`);
+    if (diagLinks.length !== 1 || diagLinks[0].line !== 2) throw new Error("diagnostic link parse failed");
+    const diagAbs = resolveDiagnosticPath(cwd, diagLinks[0].path);
+    const diagFound = await api.pathsExist(cwd, [diagAbs]);
+    if (!diagFound.includes(diagAbs)) throw new Error("pathsExist missed diagnostic file");
+    app.openPreview(diagAbs, diagLinks[0].line);
+    if (app.state.preview?.path !== diagAbs || app.state.preview?.line !== 2) throw new Error("FilePreview line jump mismatch");
+    app.closePreview();
+
+    const v1Parsed = parseLayout({
+      version: 1,
+      activeTab: 0,
+      tabs: [{ root: { type: "leaf", id: "p0" }, active: "p0", title: "", icon: "terminal", color: "" }],
+      panes: { p0: { profile: sess.profile.id, cwd } },
+    });
+    if (!v1Parsed || v1Parsed.version !== 1) throw new Error("v1 layout parse failed");
+    const clampedBounds = clampWindowBounds(
+      { x: 9500, y: 9500, width: 1000, height: 700, maximized: true, fullscreen: false },
+      [{ x: 0, y: 0, width: 1440, height: 900 }],
+    );
+    if (clampedBounds.x !== 440 || clampedBounds.y !== 200 || !clampedBounds.maximized) throw new Error("bounds clamp failed");
+    if (app.layout().version !== 2) throw new Error("app.layout() did not emit version 2");
+
+    // Open 10+ tabs and switch across them to prove WebGL context pooling never blanks terminals.
+    app.updateSettings({ confirmClose: false });
+    const extraTabs: string[] = [];
+    for (let i = 0; i < 10; i++) {
+      app.newTab();
+      const tid = app.state.activeTab;
+      extraTabs.push(tid);
+      await until(`tab ${i + 1} mounted`, () => app.session?.renderer === initialRenderer);
+    }
+    if (app.state.tabs.length < 11) throw new Error(`expected 11+ tabs, got ${app.state.tabs.length}`);
+    if (webglPool.size > 6) throw new Error(`webglPool exceeded cap 6: ${webglPool.size}`);
+    app.selectTab(extraTabs[0]);
+    await until("evicted tab re-acquired WebGL", () => app.session?.renderer === initialRenderer);
+    app.selectTab(extraTabs[9]);
+    await until("final tab active WebGL", () => app.session?.renderer === initialRenderer);
+    if (webglPool.size > 6) throw new Error(`webglPool exceeded cap 6 after switch: ${webglPool.size}`);
+    for (const tid of extraTabs) await app.closeTab(tid);
+    app.selectTab(first.id);
+    await until("first tab active WebGL", () => app.session?.renderer === initialRenderer);
+    app.updateSettings({ confirmClose: true, commandBlockFoldThreshold: 80 });
+    step("blocks, diagnostics, v2 bounds and 10+ tab WebGL pooling ok");
 
     await invoke("selftest_report", { ok: true, report: steps.join(" | ") });
   } catch (e) {

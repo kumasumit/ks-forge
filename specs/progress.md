@@ -7,6 +7,21 @@ tags: [plan, progress]
 
 # Progress
 
+## v0.4.0 candidate — Phase 2–5 Polish: Command Blocks, Snap Layouts, WSL UNC & Full `session.json` v2 Restore (2026-12-13)
+
+- **Command Blocks & Error Jump (`BlockBar.tsx`, `blocks.ts`, `session.ts`, `diagnostics.ts`, `FilePreview.tsx`):**
+  - Added **Copy Command** action in `BlockBar.tsx` alongside Copy Output, Re-run, and Save as Workflow, plus clickable failed-status error jump.
+  - Implemented **Block Fold/Collapse** honoring `commandBlockFoldThreshold` (default `80` lines, configurable in Settings > Workflows & Tree, `0` disables auto-fold), with collapsed preview summary, expand/collapse toggle, gutter/overview-ruler fold indicator, and clean prompt/block jumping across folded blocks.
+  - Upgraded `prevError` / `nextError` to scan full output blocks (up to 4,000 sampled lines), track multiple diagnostic/error anchor lines (`errorAnchors`) inside failed blocks, and step reliably forward/backward even near clamped scrollback bottoms; expanded `diagnostics.ts` to match TypeScript paren diagnostics (`src/App.tsx(42,10)`) and WSL UNC paths (`\\wsl.localhost\...`) with `Cmd+Click`/`Ctrl+Click` opening `FilePreview` scrolled to the exact target line.
+- **Windows 11 Snap Layouts & WSL UNC Hardening (`desktop/windows/src/platform.rs`, `fs_tree.rs`, `fs_search.rs`, `git_status.rs`):**
+  - Implemented native `WM_NCHITTEST` subclassing (`SetWindowSubclass` on parent + WebView2 child HWNDs, `HTTRANSPARENT` child forwarding -> `HTMAXBUTTON` on parent, `WM_NCLBUTTONDOWN`/`WM_NCLBUTTONUP` `SC_MAXIMIZE`/`SC_RESTORE` handling) strictly under `#[cfg(windows)]` with live DOM rect reporting from `TabBar.tsx` and DPI-aware fallback geometry.
+  - Hardened UNC / WSL paths (`\\wsl.localhost\...`, `\\wsl$\...`, `//wsl.localhost/...`, `\\?\UNC\...`) in `fs_tree.rs` (`normalize_fs_path`, `is_unc_server_only`, `is_fs_root`, `list_dir`, `read_preview`, `create_entry`, `rename_entry`, `delete_entry`, `paths_exist`), `fs_search.rs`, `git_status.rs`, `virtualTree.ts`, and `folderFromOsc7` (`text.ts`).
+- **`session.json` v2 Full Window Bounds & State Restore (`session_store.rs`, `layoutStore.ts`, `wins.rs`, `app.ts`):**
+  - Extended `session.json` `version: 2` (backwards-compatible with `v1`) to persist and restore normal window frame bounds (`x`, `y`, `width`, `height`), `maximized`, and `fullscreen` flags clamped safely to active monitor work-area geometry (guarding against disconnected monitors and Windows `-32000` minimized coords), alongside sidebar visibility, width, and pinned root.
+- **Verification & Open Items:**
+  - All local macOS automated gates passing (`cargo test` 37+1, `cargo clippy`, `npm run build`, `npm test` 48, `npm run test:lang`, `node --test scripts/test/` 8, `suite-check.mjs`), plus macOS `.app` `node scripts/selftest.mjs` (`KS_FORGE_SELFTEST PASS`, `renderer=webgl`, `startup-to-prompt=465ms`, `million-lines=2904ms`, `blocks, diagnostics, v2 bounds and 10+ tab WebGL pooling ok`; fixed `jumpError` bottom-buffer lookup, wrapped-line error scanning, and `Panes.tsx` visible-only WebGL pool acquisition).
+  - Windows native `WM_NCHITTEST` Snap Layouts runtime behavior and live `\\wsl.localhost\...` tree check await the next Windows DEV rehearsal on real Windows 11 hardware (`Sumit-PC`).
+
 ## v0.3.0 candidate — Phase 0 (Pre-Flight) + Phase 1 (Project Folder Tree & Quick Preview) + Next-Major Foundations (2026-12-13)
 
 - **Branch reconciliation & `ks-utility` pin:** Rebased local `dev` cleanly onto `origin/dev` (linear history, 0 conflicts) and updated `ks-utility` pin to `v0.27.0` (`f895c58f`). Note: `Cargo.lock` is locked to `v0.27.0`; `shared/package-lock.json` requires running `npm install` outside sandbox before CI (`npm ci`).

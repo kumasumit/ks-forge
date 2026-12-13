@@ -34,6 +34,7 @@ mod platform {
     ) -> tauri::WebviewWindowBuilder<'a, tauri::Wry, M> {
         b
     }
+    pub fn install_window_hooks(_win: &tauri::WebviewWindow) {}
     pub fn blur_effects() -> tauri::utils::config::WindowEffectsConfig {
         tauri::utils::config::WindowEffectsConfig::default()
     }
@@ -538,6 +539,14 @@ fn screen_reader_active() -> bool {
     platform::screen_reader_active()
 }
 
+/// Updates the custom maximize button rect for native Snap Layouts hit-testing (Windows 11).
+#[tauri::command]
+#[allow(unused_variables)]
+fn window_max_button_rect(window: tauri::WebviewWindow, left: f64, top: f64, right: f64, bottom: f64) {
+    #[cfg(windows)]
+    platform::set_max_button_rect(&window, left, top, right, bottom);
+}
+
 /// For the self-test: this system's integrations are in place.
 #[tauri::command]
 fn selftest_platform() -> String {
@@ -789,6 +798,7 @@ pub fn run() {
             secure_input,
             window_set_blur,
             screen_reader_active,
+            window_max_button_rect,
             selftest_platform,
             run_elevated,
             selftest_enabled,

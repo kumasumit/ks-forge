@@ -29,6 +29,9 @@ pub fn window_builder<'a, M: tauri::Manager<Wry>>(b: WebviewWindowBuilder<'a, Wr
     b.title_bar_style(TitleBarStyle::Overlay).hidden_title(true).traffic_light_position(LogicalPosition::new(14.0, 19.0))
 }
 
+/// Platform-specific post-build window hooks (Snap Layouts on Windows; no-op on macOS).
+pub fn install_window_hooks(_win: &tauri::WebviewWindow) {}
+
 /// The blur behind a translucent terminal.
 pub fn blur_effects() -> WindowEffectsConfig {
     WindowEffectsConfig { effects: vec![WindowEffect::UnderWindowBackground], state: Some(tauri::utils::WindowEffectState::Active), ..Default::default() }

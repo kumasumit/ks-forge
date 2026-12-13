@@ -643,6 +643,17 @@ function Productivity() {
       <Row label={t("settings.commandBlocksEnabled")} hint={t("settings.commandBlocksEnabledHint")}>
         <Switch label={t("settings.commandBlocksEnabled")} checked={s.commandBlocksEnabled} onChange={(v) => set({ commandBlocksEnabled: v })} />
       </Row>
+      <Row label={t("settings.commandBlockFoldThreshold")} hint={t("settings.commandBlockFoldThresholdHint")} htmlFor="block-fold-threshold">
+        <NumberField
+          id="block-fold-threshold"
+          label={t("settings.commandBlockFoldThreshold")}
+          value={s.commandBlockFoldThreshold}
+          min={LIMITS.commandBlockFoldThreshold[0]}
+          max={LIMITS.commandBlockFoldThreshold[1]}
+          step={10}
+          onChange={(v) => set({ commandBlockFoldThreshold: Math.round(v) })}
+        />
+      </Row>
       <Row label={t("settings.paneMiniHeaders")}>
         <Switch label={t("settings.paneMiniHeaders")} checked={s.paneMiniHeaders} onChange={(v) => set({ paneMiniHeaders: v })} />
       </Row>

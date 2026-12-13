@@ -30,7 +30,7 @@ export function Workspace() {
             className={"tab-panes" + (tab.broadcast ? " broadcasting" : "")}
             style={{ display: tab.id === s.activeTab ? "flex" : "none" }}
           >
-            <PaneNode tab={tab} node={tab.zoomed ? { type: "leaf", id: tab.zoomed } : tab.root} />
+            <PaneNode tab={tab} node={tab.zoomed ? { type: "leaf", id: tab.zoomed } : tab.root} visible={tab.id === s.activeTab} />
           </div>
         ))}
       </div>
@@ -39,12 +39,12 @@ export function Workspace() {
   );
 }
 
-function PaneNode({ tab, node }: { tab: Tab; node: Node }) {
-  if (node.type === "leaf") return <Pane tab={tab} id={node.id} />;
-  return <SplitView tab={tab} node={node} />;
+function PaneNode({ tab, node, visible }: { tab: Tab; node: Node; visible: boolean }) {
+  if (node.type === "leaf") return <Pane tab={tab} id={node.id} visible={visible} />;
+  return <SplitView tab={tab} node={node} visible={visible} />;
 }
 
-function SplitView({ tab, node }: { tab: Tab; node: Split }) {
+function SplitView({ tab, node, visible }: { tab: Tab; node: Split; visible: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const row = node.direction === "row";
 
@@ -78,7 +78,7 @@ function SplitView({ tab, node }: { tab: Tab; node: Split }) {
     <div ref={ref} className={"split " + node.direction}>
       {node.children.map((child, i) => (
         <div key={child.id} className="split-cell" style={{ flexGrow: node.sizes[i], flexBasis: 0 }}>
-          <PaneNode tab={tab} node={child} />
+          <PaneNode tab={tab} node={child} visible={visible} />
           {i < node.children.length - 1 && <div className={"divider " + node.direction} onPointerDown={(e) => startDrag(i, e)} />}
         </div>
       ))}
@@ -86,7 +86,7 @@ function SplitView({ tab, node }: { tab: Tab; node: Split }) {
   );
 }
 
-function Pane({ tab, id }: { tab: Tab; id: string }) {
+function Pane({ tab, id, visible }: { tab: Tab; id: string; visible: boolean }) {
   const s = useApp();
   void s.revision;
   const host = useRef<HTMLDivElement>(null);
@@ -98,9 +98,13 @@ function Pane({ tab, id }: { tab: Tab; id: string }) {
   useLayoutEffect(() => {
     const el = host.current;
     if (!el || !session) return;
-    session.attach(el);
+    session.attach(el, visible);
     return () => session.detach(el);
-  }, [session]);
+  }, [session]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useLayoutEffect(() => {
+    session?.setVisible(visible);
+  }, [session, visible]);
 
   return (
     <div

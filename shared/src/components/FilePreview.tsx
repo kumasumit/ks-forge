@@ -20,6 +20,7 @@ export default function FilePreview() {
 
   useEffect(() => {
     if (!preview) return;
+    if (data && data.path === preview.path) return;
     setData(null);
     setErr(null);
     let alive = true;
@@ -34,11 +35,14 @@ export default function FilePreview() {
     return () => {
       alive = false;
     };
-  }, [preview]);
+  }, [preview]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (data?.kind === "text" && preview?.line) {
-      targetLineRef.current?.scrollIntoView({ block: "center" });
+      const id = requestAnimationFrame(() => {
+        targetLineRef.current?.scrollIntoView({ block: "center" });
+      });
+      return () => cancelAnimationFrame(id);
     }
   }, [data, preview?.line]);
 

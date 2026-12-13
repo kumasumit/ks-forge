@@ -23,12 +23,95 @@ export interface SavedSidebar {
   width: number;
 }
 
+export interface SavedWindowBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  maximized: boolean;
+  fullscreen: boolean;
+}
+
+export interface MonitorRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface SavedLayout {
   version: 1 | 2;
   activeTab: number;
   tabs: SavedTab[];
   panes: Record<string, SavedPane>;
   sidebar?: SavedSidebar;
+  bounds?: SavedWindowBounds;
+}
+
+function parseBounds(raw: unknown): SavedWindowBounds | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const b = raw as Record<string, unknown>;
+  const { x, y, width, height } = b;
+  if (
+    typeof x !== "number" || !Number.isFinite(x) ||
+    typeof y !== "number" || !Number.isFinite(y) ||
+    typeof width !== "number" || !Number.isFinite(width) ||
+    typeof height !== "number" || !Number.isFinite(height)
+  ) {
+    return undefined;
+  }
+  return {
+    x: Math.round(x),
+    y: Math.round(y),
+    width: Math.max(480, Math.round(width)),
+    height: Math.max(300, Math.round(height)),
+    maximized: b.maximized === true,
+    fullscreen: b.fullscreen === true,
+  };
+}
+
+/** Clamps saved window bounds safely onto an active monitor work area (falls back to monitors[0]). */
+export function clampWindowBounds(
+  bounds: SavedWindowBounds,
+  monitors: readonly MonitorRect[],
+  minW = 480,
+  minH = 300,
+): SavedWindowBounds {
+  let width = Math.max(minW, Math.round(bounds.width));
+  let height = Math.max(minH, Math.round(bounds.height));
+  let x = Math.round(bounds.x);
+  let y = Math.round(bounds.y);
+
+  if (monitors.length > 0) {
+    let best = monitors[0];
+    let bestArea = 0;
+    for (const m of monitors) {
+      const ix = Math.max(0, Math.min(x + width, m.x + m.width) - Math.max(x, m.x));
+      const iy = Math.max(0, Math.min(y + height, m.y + m.height) - Math.max(y, m.y));
+      const area = ix * iy;
+      if (area > bestArea) {
+        bestArea = area;
+        best = m;
+      }
+    }
+    width = Math.min(width, Math.max(minW, Math.round(best.width)));
+    height = Math.min(height, Math.max(minH, Math.round(best.height)));
+    if (best.width < width) width = Math.max(100, Math.round(best.width));
+    if (best.height < height) height = Math.max(100, Math.round(best.height));
+    const maxX = Math.max(best.x, best.x + best.width - width);
+    const maxY = Math.max(best.y, best.y + best.height - height);
+    x = Math.max(best.x, Math.min(x, maxX));
+    y = Math.max(best.y, Math.min(y, maxY));
+  }
+
+  return {
+    x,
+    y,
+    width,
+    height,
+    maximized: bounds.maximized,
+    fullscreen: bounds.fullscreen,
+  };
 }
 
 /** Reads a saved layout (v1 or v2), or null when it is not one. */
@@ -66,12 +149,14 @@ export function parseLayout(raw: unknown): SavedLayout | null {
       width: typeof sb.width === "number" && Number.isFinite(sb.width) ? Math.max(180, Math.min(520, Math.round(sb.width))) : 260,
     };
   }
+  const bounds = parseBounds(v.bounds);
   return {
-    version: sidebar ? 2 : 1,
+    version: v.version === 2 || sidebar || bounds ? 2 : 1,
     activeTab: typeof v.activeTab === "number" ? Math.max(0, Math.floor(v.activeTab)) : 0,
     tabs,
     panes,
     sidebar,
+    bounds,
   };
 }
 

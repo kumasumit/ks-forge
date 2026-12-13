@@ -34,15 +34,25 @@ export function ligatureRanges(text: string): [number, number][] {
   return out;
 }
 
-/** The folder in an OSC 7 report ("file://host/path"), or null. Windows paths lose the leading slash. */
+/** The folder in an OSC 7 report ("file://host/path"), or null. Supports Windows drive & WSL UNC paths. */
 export function folderFromOsc7(data: string): string | null {
-  const m = /^file:\/\/[^/]*(\/.*)$/.exec(data.trim());
+  const m = /^file:\/\/([^/]*)(\/.*)$/.exec(data.trim());
   if (!m) return null;
-  let path = m[1];
+  const host = m[1];
+  let path = m[2];
   try {
     path = decodeURIComponent(path);
   } catch {
     // Not percent-encoded: keep it as sent.
+  }
+  if (/^(wsl\.localhost|wsl\$)$/i.test(host)) {
+    return `\\\\${host}${path.replace(/\//g, "\\")}`;
+  }
+  if (/^\/\/\/[^/]+\/[^/]/.test(path)) {
+    return `\\\\${path.slice(3).replace(/\//g, "\\")}`;
+  }
+  if (/^\/\/(?:wsl\.localhost|wsl\$)\//i.test(path)) {
+    return `\\${path.slice(1).replace(/\//g, "\\")}`;
   }
   if (/^\/[A-Za-z]:\//.test(path)) path = path.slice(1).replace(/\//g, "\\");
   return path;

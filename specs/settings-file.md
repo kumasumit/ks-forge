@@ -63,7 +63,8 @@ One `settings.json`, in the app's config folder: `~/Library/Application Support/
 | `treeRespectGitignore` | `true` | skip `.gitignore` and heavy build folders in project file search |
 | `treeFollowTerminal` | `true` | follow active terminal folder unless pinned |
 | `treePreviewOnClick` | `true` | single-click opens quick file preview |
-| `commandBlocksEnabled` | `true` | show floating command block pill (status, duration, copy output, re-run, save workflow) |
+| `commandBlocksEnabled` | `true` | show floating command block pill (status, duration, copy command/output, fold/expand, re-run, save workflow) |
+| `commandBlockFoldThreshold` | `80` | 0–10000 lines; blocks with at least this many output lines start collapsed (`0` keeps all expanded) |
 | `paneMiniHeaders` | `true` | show compact header strip on split panes |
 | `workflowsIncludeBuiltins` | `true` | include curated starter workflows |
 | `workflowsIncludeProjectRecipes` | `true` | auto-discover project workflows from `package.json`, `Cargo.toml`, `Makefile`, `Justfile`, `.ksforge/workflows.json` |

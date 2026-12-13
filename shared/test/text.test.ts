@@ -13,6 +13,8 @@ test("OSC 7 folders are read on both systems", () => {
   assert.equal(folderFromOsc7("file://mac.local/Users/me/My%20Code"), "/Users/me/My Code");
   assert.equal(folderFromOsc7("file://host/Users/me/100%"), "/Users/me/100%");
   assert.equal(folderFromOsc7("file://PC/C:/Users/me"), "C:\\Users\\me");
+  assert.equal(folderFromOsc7("file://wsl.localhost/Ubuntu/home/me"), "\\\\wsl.localhost\\Ubuntu\\home\\me");
+  assert.equal(folderFromOsc7("file://SUMIT-PC///wsl.localhost/Ubuntu/home/me"), "\\\\wsl.localhost\\Ubuntu\\home\\me");
   assert.equal(folderFromOsc7("http://x/y"), null);
 });
 

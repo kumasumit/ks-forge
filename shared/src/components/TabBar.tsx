@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { app, type Tab } from "../lib/app.ts";
 import { useApp } from "../lib/useApp.ts";
+import { api } from "../lib/tauri.ts";
 import { t } from "../lib/i18n.ts";
 import { display, effectiveBindings } from "../lib/keys.ts";
 import { TAB_COLORS, TAB_ICONS } from "../lib/settings.ts";
@@ -185,12 +186,28 @@ export function TabBar() {
 /** Windows: the minimise, maximise and close buttons, in our bar instead of a system title bar. */
 function CaptionButtons() {
   const [maximized, setMaximized] = useState(false);
+  const maxRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const w = getCurrentWindow();
     const update = () => void w.isMaximized().then(setMaximized).catch(() => {});
+    const reportMaxRect = () => {
+      const r = maxRef.current?.getBoundingClientRect();
+      if (r && r.width > 0 && r.height > 0) {
+        void api.setMaxButtonRect(r.left, r.top, r.right, r.bottom).catch(() => {});
+      }
+    };
     update();
-    const off = w.onResized(update);
-    return () => void off.then((f) => f());
+    reportMaxRect();
+    const off = w.onResized(() => {
+      update();
+      reportMaxRect();
+    });
+    const ro = typeof ResizeObserver !== "undefined" && maxRef.current ? new ResizeObserver(reportMaxRect) : null;
+    if (ro && maxRef.current) ro.observe(maxRef.current);
+    return () => {
+      ro?.disconnect();
+      void off.then((f) => f());
+    };
   }, []);
   const w = getCurrentWindow();
   return (
@@ -198,7 +215,13 @@ function CaptionButtons() {
       <button className="caption" aria-label={t("window.minimize")} title={t("window.minimize")} onClick={() => void w.minimize()}>
         <Icon name="minus" size={16} />
       </button>
-      <button className="caption" aria-label={maximized ? t("window.restore") : t("window.maximize")} title={maximized ? t("window.restore") : t("window.maximize")} onClick={() => void w.toggleMaximize()}>
+      <button
+        ref={maxRef}
+        className="caption"
+        aria-label={maximized ? t("window.restore") : t("window.maximize")}
+        title={maximized ? t("window.restore") : t("window.maximize")}
+        onClick={() => void w.toggleMaximize()}
+      >
         <Icon name={maximized ? "copy" : "square"} size={13} />
       </button>
       <button className="caption close" aria-label={t("window.close")} title={t("window.close")} onClick={() => void w.close()}>
