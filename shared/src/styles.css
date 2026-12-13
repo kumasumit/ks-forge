@@ -231,8 +231,7 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); background: va
 
 /* Responsive breakpoints (KS-Suite specs/responsive-ui.md: compact <600, medium 600-840, expanded >840) */
 @media (max-width: 840px) {
-  .sidebar { position: absolute; top: 0; bottom: 0; left: 0; box-shadow: 0 12px 36px rgb(0 0 0 / 0.45); max-width: 82vw; }
-  .sidebar.right { left: auto; right: 0; }
+  .sidebar { max-width: 38vw; }
   .settings { flex-direction: column; height: 90vh; }
   .settings-nav { width: 100%; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 8px; }
   .settings-nav h2 { display: none; }
@@ -240,6 +239,8 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); background: va
   .block-pill { max-width: calc(100% - 24px); }
 }
 @media (max-width: 600px) {
+  .sidebar { position: absolute; top: 0; bottom: 0; left: 0; box-shadow: 0 12px 36px rgb(0 0 0 / 0.45); max-width: 82vw; }
+  .sidebar.right { left: auto; right: 0; }
   .tab { min-width: 64px; padding: 0 6px; }
   .row { flex-direction: column; align-items: flex-start; gap: 8px; }
   .text { width: 100%; }

@@ -218,4 +218,12 @@ mod tests {
         assert!(dir.join("ksforge.fish").is_file());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    // issue: FG-002
+    #[test]
+    fn powershell_hook_avoids_unsupported_chord_flag_on_get_key_handler() {
+        assert!(!PWSH.contains("Get-PSReadLineKeyHandler -Chord"));
+        assert!(PWSH.contains("Get-PSReadLineKeyHandler -Bound"));
+        assert!(PWSH.contains("try {"));
+    }
 }

@@ -27,19 +27,21 @@ if (-not $global:__ksfIntegrated) {
   # Command text (OSC 633;E) and command-start mark (OSC 133;C) when Enter runs a line.
   # Only when Enter is still PSReadLine's own AcceptLine, so a user's binding is kept.
   if (Get-Module -Name PSReadLine) {
-    $h = Get-PSReadLineKeyHandler -Chord Enter -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($h -and $h.Function -eq 'AcceptLine') {
-      Set-PSReadLineKeyHandler -Chord Enter -ScriptBlock {
-        $line = $null
-        $cursor = $null
-        [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
-        [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
-        if ($line) {
-          $safe = ($line -replace '[\x00-\x1f]', ' ')
-          [Console]::Write("$([char]27)]633;E;$safe$([char]7)")
+    try {
+      $h = Get-PSReadLineKeyHandler -Bound -ErrorAction SilentlyContinue | Where-Object { $_.Key -eq 'Enter' } | Select-Object -First 1
+      if ($h -and $h.Function -eq 'AcceptLine') {
+        Set-PSReadLineKeyHandler -Chord Enter -ScriptBlock {
+          $line = $null
+          $cursor = $null
+          [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
+          [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
+          if ($line) {
+            $safe = ($line -replace '[\x00-\x1f]', ' ')
+            [Console]::Write("$([char]27)]633;E;$safe$([char]7)")
+          }
+          [Console]::Write("$([char]27)]133;C$([char]7)")
         }
-        [Console]::Write("$([char]27)]133;C$([char]7)")
       }
-    }
+    } catch {}
   }
 }
