@@ -2,6 +2,12 @@
 
 All notable changes to KS Forge. Versions follow [SemVer](https://semver.org/); the version comes from the git tag.
 
+## [0.3.0] - 2026-12-13
+
+- **Project Folder Tree & Quick Preview:** collapsible/resizable project sidebar (`Cmd+B` / `Ctrl+Shift+B`), virtualized lazy folder tree with pagination & symlink-loop protection, `.gitignore`-aware streaming file search (`Cmd+Shift+O` / `Ctrl+Shift+O`), event-driven FS watching (`notify`, paused when hidden/unfocused), async Git status badges & branch header, drag-to-terminal path insert, quick `cd`, Reveal in Finder/Explorer, and built-in Quick File Preview with line numbers & syntax tinting.
+- **Workflows, Command Blocks & Autocomplete foundations:** parameterized personal & auto-discovered project workflows (folded cleanly under Workflows in English & Hindi), unified command palette, OSC 133 command block bar & clickable `file:line:col` diagnostics, inline ghost autocomplete + popup + optional multi-line composer, multi-pane search, Broadcast Input, Undo Close Tab, and Named Workspaces.
+- **Performance & Suite updates:** LRU WebGL context pooling (max 6 active contexts), PTY output micro-batching, lazy-loaded Settings/Preview/Workflow Editor chunks, side-by-side DEV variant support, English & Hindi user guides, and `ks-utility v0.27.0`.
+
 ## [0.2.4] - 2026-11-27
 
 DEV build (not released): release notes record the ks-utility version and how each system is signed, and the release attaches SHA256SUMS (ks-utility's publish workflow).
