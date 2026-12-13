@@ -23,7 +23,9 @@ tags: [plan, progress]
   - `git_status.rs`: `git status --porcelain=v2 -z --branch --untracked-files=normal` parser with 5 s timeout, branch/ahead-behind metadata, and parent-folder badge propagation.
   - React UI: `virtualTree.ts` (`O(viewport)` slicing tested on 50k nodes), `syntaxTint.ts`, `FileSidebar.tsx`, `FileTree.tsx` (keyboard navigation, drag-to-terminal, hover `cd`/insert, responsive drawer `> 840 px` docked / `≤ 840 px` slide-over), `FilePreview.tsx` (line numbers, line jump, copy snippet, image/binary preview).
 - **Pre-existing reconciled working tree (also verified & passing):** DEV-variant build setup (`tauri.dev.conf.json`, `icons-dev/`, Windows NSIS DEV hooks) plus initial implementations of Phase 2–4 features (Command Blocks, Diagnostics, Automated Workflows, Intelligent Autocomplete, Command Composer, Multi-Pane Search, Broadcast Input, Undo Close Tab, Named Workspaces).
-- **Windows status:** Windows remains **Beta** until a real Windows 11 hands-on/automated pass is recorded here.
+- **Verified DEV device pass (`0.3.0-dev+aca21ce`, run `49117059435`, 2026-12-13 19:22 IST):**
+  - **macOS (`arm64`):** `KS Forge DEV.app` (`ks-forge-dev-0.3.0-dev+aca21ce-macos-arm64.dmg`) passed `node scripts/selftest.mjs` (`KS_FORGE_SELFTEST PASS`, `renderer=webgl`, `startup-to-prompt=452ms`, `million-lines=2851ms`, `tree, workflows and autocomplete ok`).
+  - **Windows 11 (`Sumit-PC` via `ssh win-test`):** `ks-forge-dev-0.3.0-dev+aca21ce-windows-x64-setup.exe` passed silent `/S` install, `HKCU:\Software\Classes\Directory\shell\KSForgeDev\command`, Uninstall registry entry `KS Forge DEV (0.3.0)`, interactive Session 1 screenshots in EN Dark (`forge-night`) and HI Light (`forge-day`) confirming `FG-001`–`FG-003` (zero PowerShell startup errors, docked folder sidebar without prompt overlap, clean Devanagari Hindi), and clean `/S` uninstall.
 
 ## Previous Production Release
 
