@@ -51,7 +51,7 @@ Before installing, check your downloaded file against `SHA256SUMS` from the same
 
 - **Tabs and split panes:** Open tabs (`⌘T` / `Ctrl+Shift+T`), split right or down (`⌘D` / `Alt+Shift+Plus`), zoom a pane, drag tabs to reorder, and broadcast typing to all panes in a tab (`⌥⌘B` / `Ctrl+Alt+B`). Reopen a closed tab with `⇧⌘T` / `Ctrl+Alt+T`.
 - **Project Folder Tree & Quick Preview:** Toggle the sidebar (`⌘B` / `Ctrl+Shift+B`), filter files across huge repositories with `.gitignore`-aware fuzzy search (`⇧⌘O` / `Ctrl+Shift+O`), click a file (or press `Space`) for syntax-tinted Quick Preview (text up to 1 MB, images, and binary metadata + SHA-256), drag any file or folder into a terminal pane to insert its quoted path, or click the hover `cd` action on a folder.
-- **Automated Workflows & Project Recipes:** Open the Workflows palette (`⇧⌘R` / `Ctrl+Shift+R`) to run saved `{{param}}` templates with inline parameter inputs, live previews, and dynamic git branch suggestions. KS Forge also auto-discovers scripts from `package.json`, `Cargo.toml`, `Makefile`, `Justfile`, and `.ksforge/workflows.json` (repo-local workflows require your explicit trust confirmation before running).
+- **Automated & Project Workflows:** Open the Workflows palette (`⇧⌘R` / `Ctrl+Shift+R`) to run saved and starter `{{param}}` templates with inline parameter inputs, live previews, and dynamic git branch suggestions. KS Forge also auto-discovers project workflows from `package.json`, `Cargo.toml`, `Makefile`, `Justfile`, and `.ksforge/workflows.json` (repo-local workflows require your explicit trust confirmation before running).
 - **Intelligent Autocomplete & Command Composer:** Type at your normal shell prompt to see translucent inline ghost suggestions (`→` accepts) and a cursor-anchored popup (`Ctrl+Space`; `Tab` stays native shell completion by default). Press `⌘I` / `Ctrl+Shift+I` for the multi-line Command Composer.
 - **Command Blocks, Diagnostics & Multi-Pane Search:** Each command shows its exit status and duration with one-click Copy Output, Re-run, and Save as Workflow. `Cmd+Click` / `Ctrl+Click` compiler `file:line:col` paths to jump straight into Quick Preview at that line, jump between failed commands (`⇧⌘↑` / `⇧⌘↓`), or search across all open panes (`⇧⌘F` / `Ctrl+Alt+F`).
 - **Command Palette & Workspaces:** Press `⇧⌘P` / `Ctrl+Shift+P` for every action, workflow, history entry, theme, profile, and saved workspace.
@@ -63,7 +63,7 @@ Open **Settings** (`⌘,` / `Ctrl+,`) or edit `settings.json` directly (external
 - **Language:** System default, English, or Hindi (applied immediately and remembered).
 - **Appearance & Theme:** Follow system light/dark automatically or pick from 10 built-in themes, custom JSON themes, accent colour, font family/size/ligatures, cursor style, and optional background blur.
 - **Updates:** Automatic daily update checks (can be turned off) plus a manual **Check for updates** button in Settings and the macOS app menu.
-- **Productivity & Tree:** Sidebar side/width, follow active terminal, dotfiles visibility, `.gitignore` filtering, click-to-preview, autocomplete ghost/popup/`Tab` behaviour, command blocks, and built-in/project recipes.
+- **Productivity & Tree:** Sidebar side/width, follow active terminal, dotfiles visibility, `.gitignore` filtering, click-to-preview, autocomplete ghost/popup/`Tab` behaviour, command blocks, and starter/project workflows.
 - **Keyboard:** Customize or clear any shortcut in the Keyboard section.
 
 ## Privacy

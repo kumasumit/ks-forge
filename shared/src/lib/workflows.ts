@@ -1,6 +1,6 @@
 // Automated Workflows & Workspaces (local-first, zero cloud):
 // saved parameterized command templates (`{{param}}`), cross-platform variants,
-// multi-step split pane launch recipes, built-in starter pack, and History-to-Workflow
+// multi-step split pane launch workflows, starter pack, and History-to-Workflow
 // auto-parameterization.
 
 import type { Platform } from "./keys.ts";

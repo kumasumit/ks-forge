@@ -649,8 +649,8 @@ function Productivity() {
       <Row label={t("settings.workflowsBuiltins")}>
         <Switch label={t("settings.workflowsBuiltins")} checked={s.workflowsIncludeBuiltins} onChange={(v) => set({ workflowsIncludeBuiltins: v })} />
       </Row>
-      <Row label={t("settings.workflowsProjectRecipes")} hint={t("settings.workflowsProjectRecipesHint")}>
-        <Switch label={t("settings.workflowsProjectRecipes")} checked={s.workflowsIncludeProjectRecipes} onChange={(v) => set({ workflowsIncludeProjectRecipes: v })} />
+      <Row label={t("settings.workflowsProject")} hint={t("settings.workflowsProjectHint")}>
+        <Switch label={t("settings.workflowsProject")} checked={s.workflowsIncludeProjectRecipes} onChange={(v) => set({ workflowsIncludeProjectRecipes: v })} />
       </Row>
       <div className="button-row">
         <button className="button primary" onClick={() => app.openWorkflowEditor()}>

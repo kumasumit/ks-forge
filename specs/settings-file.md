@@ -65,7 +65,7 @@ One `settings.json`, in the app's config folder: `~/Library/Application Support/
 | `treePreviewOnClick` | `true` | single-click opens quick file preview |
 | `commandBlocksEnabled` | `true` | show floating command block pill (status, duration, copy output, re-run, save workflow) |
 | `paneMiniHeaders` | `true` | show compact header strip on split panes |
-| `workflowsIncludeBuiltins` | `true` | include curated built-in workflow recipes |
-| `workflowsIncludeProjectRecipes` | `true` | auto-discover project scripts/targets (`package.json`, `Cargo.toml`, `Makefile`, `Justfile`, `.ksforge/workflows.json`) |
+| `workflowsIncludeBuiltins` | `true` | include curated starter workflows |
+| `workflowsIncludeProjectRecipes` | `true` | auto-discover project workflows from `package.json`, `Cargo.toml`, `Makefile`, `Justfile`, `.ksforge/workflows.json` |
 
 Action ids are the list `ACTIONS` in `shared/src/lib/keys.ts` (`newTab`, `splitRight`, `palette`, …); the settings screen's Keyboard section shows each with its shortcut.
