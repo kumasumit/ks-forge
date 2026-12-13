@@ -4,11 +4,16 @@
 ; The DEV variant (identifier com.ks.forge.dev) uses its own key and label, so DEV and PROD
 ; installed side by side never touch each other's entries.
 
-!if "${BUNDLEID}" == "com.ks.forge.dev"
-  !define KSF_KEY "KSForgeDev"
-!else
-  !define KSF_KEY "KSForge"
-!endif
+!macro KSF_SET_KEY
+  !ifdef KSF_KEY
+    !undef KSF_KEY
+  !endif
+  !if "${BUNDLEID}" == "com.ks.forge.dev"
+    !define KSF_KEY "KSForgeDev"
+  !else
+    !define KSF_KEY "KSForge"
+  !endif
+!macroend
 
 !macro KSF_OPEN_HERE ROOT
   WriteRegStr HKCU "Software\Classes\${ROOT}\shell\${KSF_KEY}" "" "Open in ${PRODUCTNAME}"
@@ -17,12 +22,14 @@
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  !insertmacro KSF_SET_KEY
   !insertmacro KSF_OPEN_HERE "Directory"
   !insertmacro KSF_OPEN_HERE "Directory\Background"
   !insertmacro KSF_OPEN_HERE "Drive"
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
+  !insertmacro KSF_SET_KEY
   DeleteRegKey HKCU "Software\Classes\Directory\shell\${KSF_KEY}"
   DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\${KSF_KEY}"
   DeleteRegKey HKCU "Software\Classes\Drive\shell\${KSF_KEY}"

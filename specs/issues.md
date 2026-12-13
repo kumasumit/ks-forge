@@ -11,3 +11,4 @@ Prefix: `FG` ([Issue tracking](https://github.com/kumasumit/ks-suite/blob/main/s
 
 | ID | Found | Platform | Issue | Status | Fixed in | Test |
 |---|---|---|---|---|---|---|
+| FG-001 | 2026-12-13 18:56 | Windows | DEV NSIS hook evaluated BUNDLEID at include time instead of inside macros, leaving Open in KS Forge DEV unregistered | fixed | dev | scripts/test/installer-hooks.test.mjs |
