@@ -2,8 +2,10 @@
 #
 #   Tag push on main           vX.Y.Z builds both systems and is marked latest; mac-vX.Y.Z or
 #                              windows-vX.Y.Z builds only that system and is not marked latest.
-#   Manual run (rehearsal)     Any branch, with the version and platform to rehearse; builds
-#                              and checks everything, attests and publishes nothing.
+#   Manual run (rehearsal)     Any branch, with the version and platform to rehearse: the DEV
+#                              variant (tauri.dev.conf.json), installs next to PROD; attests
+#                              and publishes nothing. Pass production-commit for a production
+#                              rehearsal.
 #
 # The tag check and the attest-and-publish step are ks-utility's shared Tauri workflows
 # (ks-utility specs/release-workflow.md, "Tauri apps"); the check also runs ks-suite-check, the
@@ -26,24 +28,32 @@ on:
         default: all
         type: choice
         options: [all, mac, windows]
+      production-commit:
+        description: "Production rehearsal: full commit SHA on dev or main (empty: DEV build)."
+        required: false
+        default: ""
+        type: string
 
 permissions: {}
 
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+  group: release-${{ github.ref }}-${{ inputs.platform || 'all' }}-${{ inputs.production-commit && 'rehearsal' || 'dev' }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' && !inputs.production-commit }}
 
 jobs:
   # The tag is vX.Y.Z, mac-vX.Y.Z or windows-vX.Y.Z, higher than the tags before it, on main,
-  # with a dated CHANGELOG section; outputs tag, version, platform, heading, rehearsal.
+  # with a dated CHANGELOG section; outputs tag, version, platform, heading, rehearsal, variant, dev-version.
   version:
     permissions:
       contents: read
+      actions: read
     uses: kumasumit/ks-utility/.github/workflows/tauri-app-release-check.yml@main
     with:
       version: ${{ inputs.version }}
-      platform: ${{ inputs.platform }}
+      platform: ${{ inputs.platform || 'all' }}
+      production-commit: ${{ inputs.production-commit }}
       platforms: "mac windows"
+      ci-workflow: "ci.yml"
       set-version: node scripts/set-version.mjs "$KS_TAG"
 
   mac:
@@ -54,31 +64,45 @@ jobs:
       contents: read
     env:
       KSF_TAG: ${{ needs.version.outputs.tag }}
-      KSF_APP: shared/src-tauri/target/release/bundle/macos/KS Forge.app
-      KSF_DMG: ks-forge-v${{ needs.version.outputs.version }}-macos-arm64.dmg
+      KSF_APP: shared/src-tauri/target/release/bundle/macos/KS Forge${{ needs.version.outputs.variant == 'dev' && ' DEV' || '' }}.app
+      KSF_DMG: ${{ needs.version.outputs.dev-version && format('ks-forge-dev-{0}', needs.version.outputs.dev-version) || format('ks-forge-v{0}', needs.version.outputs.version) }}-macos-arm64.dmg
+      KSF_CONFIG: ${{ needs.version.outputs.variant == 'dev' && '--config src-tauri/tauri.dev.conf.json' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.version.outputs.production-commit }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "26"
           cache: npm
           cache-dependency-path: shared/package-lock.json
+      - name: Faster compile (DEV)
+        if: needs.version.outputs.variant == 'dev'
+        shell: bash
+        run: |
+          echo "CARGO_PROFILE_RELEASE_LTO=off" >> "$GITHUB_ENV"
+          echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
+      - name: Cargo caches (DEV)
+        uses: kumasumit/ks-utility/.github/actions/tauri-dev-cache@main
+        with:
+          variant: ${{ needs.version.outputs.variant }}
+          workspaces: shared/src-tauri -> target
       - name: Install
         working-directory: shared
         run: npm ci
       # Before the version is written: the release-script tests copy the unversioned files.
       - name: Tests
+        if: needs.version.outputs.variant != 'dev' || needs.version.outputs.ci-passed != 'true'
         run: |
           (cd shared && npm test && npm run test:lang)
           node --test scripts/test/
-          (cd shared/src-tauri && cargo test --quiet)
+          (cd shared/src-tauri && cargo test --locked --quiet)
       - run: node scripts/set-version.mjs "$KSF_TAG"
       # Ad hoc signature (no Apple Developer ID yet: specs/plan.md, 8).
       - name: Build the app
         working-directory: shared
-        run: npm run tauri build -- --bundles app
+        run: npm run tauri build -- --bundles app $KSF_CONFIG
       - name: The app has the version and runs (self-test)
         env:
           V: ${{ needs.version.outputs.version }}
@@ -94,6 +118,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mac
+          compression-level: 0
           path: release/
           if-no-files-found: error
 
@@ -108,29 +133,45 @@ jobs:
         shell: bash
     env:
       KSF_TAG: ${{ needs.version.outputs.tag }}
-      KSF_SETUP: ks-forge-v${{ needs.version.outputs.version }}-windows-x64-setup.exe
+      KSF_SETUP: ${{ needs.version.outputs.dev-version && format('ks-forge-dev-{0}', needs.version.outputs.dev-version) || format('ks-forge-v{0}', needs.version.outputs.version) }}-windows-x64-setup.exe
+      KSF_CONFIG: ${{ needs.version.outputs.variant == 'dev' && '--config src-tauri/tauri.dev.conf.json' || '' }}
+      KSF_NAME: ${{ needs.version.outputs.variant == 'dev' && 'KS Forge DEV' || 'KS Forge' }}
+      KSF_REGKEY: ${{ needs.version.outputs.variant == 'dev' && 'KSForgeDev' || 'KSForge' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.version.outputs.production-commit }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "26"
           cache: npm
           cache-dependency-path: shared/package-lock.json
+      - name: Faster compile (DEV)
+        if: needs.version.outputs.variant == 'dev'
+        shell: bash
+        run: |
+          echo "CARGO_PROFILE_RELEASE_LTO=off" >> "$GITHUB_ENV"
+          echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
+      - name: Cargo caches (DEV)
+        uses: kumasumit/ks-utility/.github/actions/tauri-dev-cache@main
+        with:
+          variant: ${{ needs.version.outputs.variant }}
+          workspaces: shared/src-tauri -> target
       - name: Install
         working-directory: shared
         run: npm ci
       # Before the version is written: the release-script tests copy the unversioned files.
       - name: Tests
+        if: needs.version.outputs.variant != 'dev' || needs.version.outputs.ci-passed != 'true'
         run: |
           (cd shared && npm test && npm run test:lang)
-          (cd shared/src-tauri && cargo test --quiet)
+          (cd shared/src-tauri && cargo test --locked --quiet)
       - run: node scripts/set-version.mjs "$KSF_TAG"
       # Not Authenticode-signed yet (specs/plan.md, 8).
       - name: Build the installer
         working-directory: shared
-        run: npm run tauri build -- --bundles nsis
+        run: npm run tauri build -- --bundles nsis $KSF_CONFIG
       - name: Name it
         run: |
           mkdir -p release
@@ -138,10 +179,11 @@ jobs:
           [ $# -eq 1 ] && [ -f "$1" ] || { echo "::error::expected one installer, found: $*"; exit 1; }
           cp "$1" "release/$KSF_SETUP"
       - name: Install, self-test, uninstall
-        run: sh desktop/windows/test-installer.sh "release/$KSF_SETUP"
+        run: sh desktop/windows/test-installer.sh "release/$KSF_SETUP" "$KSF_NAME" "$KSF_REGKEY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
+          compression-level: 0
           path: release/
           if-no-files-found: error
 
@@ -154,14 +196,18 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+    secrets:
+      KS_UPDATE_KEY: ${{ secrets.KS_UPDATE_KEY }}
     uses: kumasumit/ks-utility/.github/workflows/tauri-app-release-publish.yml@main
     with:
       tag: ${{ needs.version.outputs.tag }}
       version: ${{ needs.version.outputs.version }}
       platform: ${{ needs.version.outputs.platform }}
       rehearsal: ${{ needs.version.outputs.rehearsal }}
+      production-commit: ${{ inputs.production-commit }}
+      ks-utility: ${{ needs.version.outputs.ks-utility }}
       files: >-
-        ${{ needs.version.outputs.platform != 'windows' && format('ks-forge-v{0}-macos-arm64.dmg', needs.version.outputs.version) || '' }}
-        ${{ needs.version.outputs.platform != 'mac' && format('ks-forge-v{0}-windows-x64-setup.exe', needs.version.outputs.version) || '' }}
+        ${{ needs.version.outputs.platform != 'windows' && format('{0}-macos-arm64.dmg', needs.version.outputs.dev-version && format('ks-forge-dev-{0}', needs.version.outputs.dev-version) || format('ks-forge-v{0}', needs.version.outputs.version)) || '' }}
+        ${{ needs.version.outputs.platform != 'mac' && format('{0}-windows-x64-setup.exe', needs.version.outputs.dev-version && format('ks-forge-dev-{0}', needs.version.outputs.dev-version) || format('ks-forge-v{0}', needs.version.outputs.version)) || '' }}
       title: KS Forge ${{ needs.version.outputs.heading }}
       notes: node scripts/release-notes.mjs "$KS_TAG" > notes.md
