@@ -35,6 +35,29 @@ pub fn open_in_editor(path: &Path) -> Result<(), Msg> {
     r.map(|_| ()).map_err(|e| msg!("error.open", detail = e))
 }
 
+/// Opens a file or folder with the system's default application.
+pub fn open_path(path: &Path) -> Result<(), Msg> {
+    if !path.exists() {
+        return Err(msg!("error.open", detail = "not found"));
+    }
+    let r = if cfg!(target_os = "macos") {
+        Command::new("open").arg(path).spawn()
+    } else if cfg!(windows) {
+        Command::new("rundll32.exe").arg("url.dll,FileProtocolHandler").arg(path).spawn()
+    } else {
+        Command::new("xdg-open").arg(path).spawn()
+    };
+    r.map(|_| ()).map_err(|e| msg!("error.open", detail = e))
+}
+
+/// Reveals a file or folder in Finder (macOS) or File Explorer (Windows), delegated to `platform.rs`.
+pub fn reveal_in_file_manager(path: &Path) -> Result<(), Msg> {
+    if !path.exists() {
+        return Err(msg!("error.open", detail = "not found"));
+    }
+    crate::platform::reveal_in_file_manager(path).map_err(|e| msg!("error.open", detail = e))
+}
+
 fn launch(target: &str) -> Result<(), Msg> {
     let r = if cfg!(target_os = "macos") {
         Command::new("open").arg(target).spawn()

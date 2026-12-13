@@ -1,5 +1,6 @@
-// Session restore: the saved shape of a window (tabs, panes, folders) and its reading.
+// Session restore: the saved shape of a window (tabs, panes, folders, sidebar & bounds).
 // Pure, so it is unit-tested; app.ts saves and rebuilds windows with it.
+// Backwards-compatible with v1 layouts while storing v2 sidebar & window metadata.
 
 import * as L from "./layout.ts";
 
@@ -16,14 +17,21 @@ export interface SavedTab {
   color: string;
 }
 
+export interface SavedSidebar {
+  open: boolean;
+  pinnedRoot: string;
+  width: number;
+}
+
 export interface SavedLayout {
-  version: 1;
+  version: 1 | 2;
   activeTab: number;
   tabs: SavedTab[];
   panes: Record<string, SavedPane>;
+  sidebar?: SavedSidebar;
 }
 
-/** Reads a saved layout, or null when it is not one. */
+/** Reads a saved layout (v1 or v2), or null when it is not one. */
 export function parseLayout(raw: unknown): SavedLayout | null {
   if (typeof raw !== "object" || raw === null) return null;
   const v = raw as Record<string, unknown>;
@@ -49,7 +57,22 @@ export function parseLayout(raw: unknown): SavedLayout | null {
     panes[k] = { profile: typeof x.profile === "string" ? x.profile : "", cwd: typeof x.cwd === "string" ? x.cwd : "" };
   }
   if (tabs.length === 0) return null;
-  return { version: 1, activeTab: typeof v.activeTab === "number" ? Math.max(0, Math.floor(v.activeTab)) : 0, tabs, panes };
+  let sidebar: SavedSidebar | undefined;
+  if (typeof v.sidebar === "object" && v.sidebar !== null) {
+    const sb = v.sidebar as Record<string, unknown>;
+    sidebar = {
+      open: sb.open === true,
+      pinnedRoot: typeof sb.pinnedRoot === "string" ? sb.pinnedRoot : "",
+      width: typeof sb.width === "number" && Number.isFinite(sb.width) ? Math.max(180, Math.min(520, Math.round(sb.width))) : 260,
+    };
+  }
+  return {
+    version: sidebar ? 2 : 1,
+    activeTab: typeof v.activeTab === "number" ? Math.max(0, Math.floor(v.activeTab)) : 0,
+    tabs,
+    panes,
+    sidebar,
+  };
 }
 
 /** The tree with each leaf renamed through `ids`; leaves without a new id are dropped. */
@@ -72,4 +95,3 @@ export function renameLeaves(node: L.Node, ids: Map<string, string>, splitId: ()
   const total = sizes.reduce((a, b) => a + b, 0);
   return { ...node, id: splitId(), children, sizes: sizes.map((x) => x / total) };
 }
-

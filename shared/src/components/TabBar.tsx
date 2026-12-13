@@ -3,15 +3,12 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { app, type Tab } from "../lib/app.ts";
 import { useApp } from "../lib/useApp.ts";
 import { t } from "../lib/i18n.ts";
-import { display } from "../lib/keys.ts";
-import { effectiveBindings } from "../lib/keys.ts";
+import { display, effectiveBindings } from "../lib/keys.ts";
 import { TAB_COLORS, TAB_ICONS } from "../lib/settings.ts";
 import { Icon } from "./Icon.tsx";
 
 export function TabBar() {
   const s = useApp();
-  // Tabs are reordered by pointer, not HTML drag and drop (which the window's file-drop
-  // handling takes over on Windows).
   const drag = useRef<{ from: number; x: number; moved: boolean } | null>(null);
   const [over, setOver] = useState<number | null>(null);
   const indexAt = (x: number, y: number) => {
@@ -49,10 +46,21 @@ export function TabBar() {
 
   return (
     <div className="tabbar" data-tauri-drag-region>
+      <button
+        className={"icon-button" + (s.sidebarOpen ? " active" : "")}
+        title={`${t("action.toggleSidebar")}  ${display(bindings.toggleSidebar, s.platform)}`}
+        aria-label={t("action.toggleSidebar")}
+        aria-pressed={s.sidebarOpen}
+        onClick={() => app.toggleSidebar()}
+      >
+        <Icon name="panel-left" />
+      </button>
       <div className="tabs" role="tablist" data-tauri-drag-region>
         {s.tabs.map((tab, i) => {
           const active = tab.id === s.activeTab;
           const title = app.tabTitle(tab);
+          const sess = app.sessions.get(tab.active);
+          const prog = sess?.progress;
           return (
             <div
               key={tab.id}
@@ -112,6 +120,12 @@ export function TabBar() {
               ) : (
                 <span className="tab-title">{title}</span>
               )}
+              {prog && prog.state > 0 && (
+                <span
+                  className={"tab-progress" + (prog.state === 2 ? " err" : "")}
+                  style={{ width: `${prog.state === 3 ? 60 : Math.max(8, prog.percent)}%` }}
+                />
+              )}
               <button
                 className="tab-close"
                 aria-label={t("action.closeTab")}
@@ -140,7 +154,23 @@ export function TabBar() {
           <Icon name="chevron-down" size={13} />
         </button>
         <div className="spacer" data-tauri-drag-region />
-        <button className="icon-button" title={`${t("action.palette")}  ${display(bindings.palette, s.platform)}`} aria-label={t("action.palette")} onClick={() => app.openOverlay("palette")}>
+        <button
+          className={"icon-button" + (s.composerOpen ? " active" : "")}
+          title={`${t("action.toggleComposer")}  ${display(bindings.toggleComposer, s.platform)}`}
+          aria-label={t("action.toggleComposer")}
+          onClick={() => app.toggleComposer()}
+        >
+          <Icon name="square-terminal" />
+        </button>
+        <button
+          className="icon-button"
+          title={`${t("action.openWorkflows")}  ${display(bindings.openWorkflows, s.platform)}`}
+          aria-label={t("action.openWorkflows")}
+          onClick={() => app.openOverlay("palette", undefined, "workflows")}
+        >
+          <Icon name="sparkles" />
+        </button>
+        <button className="icon-button" title={`${t("action.palette")}  ${display(bindings.palette, s.platform)}`} aria-label={t("action.palette")} onClick={() => app.openOverlay("palette", undefined, "all")}>
           <Icon name="command" />
         </button>
         <button className="icon-button" title={`${t("common.settings")}  ${display(bindings.openSettings, s.platform)}`} aria-label={t("common.settings")} onClick={() => app.openOverlay("settings")}>

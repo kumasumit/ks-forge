@@ -33,6 +33,10 @@ tokio = { version = "1", features = ["fs", "io-util", "rt", "macros"] }
 futures-util = { version = "0.3", default-features = false }
 # "Command finished" notifications (plan-per-platform, decision 3).
 tauri-plugin-notification = "2"
+# OS filesystem watching (FSEvents / ReadDirectoryChangesW) for settings, workflows and the folder tree (D2, specs/dependencies.md).
+notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
+# .gitignore-aware streaming file walker for the Project Folder Tree filter (D2, specs/dependencies.md).
+ignore = "0.4"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

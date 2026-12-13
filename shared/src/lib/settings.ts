@@ -26,6 +26,7 @@ export type CursorStyle = "block" | "bar" | "underline";
 export type OptionAsMeta = "none" | "left" | "right" | "both";
 export type ScreenReaderMode = "auto" | "on" | "off";
 export type LanguageChoice = "system" | "en" | "hi";
+export type SidebarSide = "left" | "right";
 
 export interface Settings {
   language: LanguageChoice;
@@ -76,6 +77,26 @@ export interface Settings {
   hiddenProfiles: string[];
   keybindings: Record<string, string>;
   autoUpdate: boolean;
+  // Intelligent autocomplete & local history
+  autocompleteEnabled: boolean;
+  autocompleteGhost: boolean;
+  autocompletePopup: boolean;
+  autocompleteTabAccepts: boolean;
+  autocompleteImportShellHistory: boolean;
+  historyMaxEntries: number;
+  // Project Folder Tree sidebar
+  sidebarVisible: boolean;
+  sidebarSide: SidebarSide;
+  sidebarWidth: number;
+  treeShowHidden: boolean;
+  treeRespectGitignore: boolean;
+  treeFollowTerminal: boolean;
+  treePreviewOnClick: boolean;
+  // Command blocks, workflows & panes
+  commandBlocksEnabled: boolean;
+  paneMiniHeaders: boolean;
+  workflowsIncludeBuiltins: boolean;
+  workflowsIncludeProjectRecipes: boolean;
 }
 
 export interface FoundShell {
@@ -176,6 +197,23 @@ export function defaults(platform: Platform): Settings {
     hiddenProfiles: [],
     keybindings: {},
     autoUpdate: true,
+    autocompleteEnabled: true,
+    autocompleteGhost: true,
+    autocompletePopup: true,
+    autocompleteTabAccepts: false,
+    autocompleteImportShellHistory: true,
+    historyMaxEntries: 20000,
+    sidebarVisible: false,
+    sidebarSide: "left",
+    sidebarWidth: 260,
+    treeShowHidden: false,
+    treeRespectGitignore: true,
+    treeFollowTerminal: true,
+    treePreviewOnClick: true,
+    commandBlocksEnabled: true,
+    paneMiniHeaders: true,
+    workflowsIncludeBuiltins: true,
+    workflowsIncludeProjectRecipes: true,
   };
 }
 
@@ -185,6 +223,8 @@ export const LIMITS = {
   padding: [0, 48],
   scrollback: [0, 200000],
   backgroundOpacity: [0.5, 1],
+  sidebarWidth: [180, 520],
+  historyMaxEntries: [500, 50000],
 } as const;
 
 export function profileFromShell(s: FoundShell): Profile {
@@ -257,9 +297,18 @@ export function normalize(raw: unknown, found: FoundShell[], platform: Platform)
   take("cursorBlink", isBool);
   take("padding", inRange(...LIMITS.padding), (v) => Math.round(v as number));
   take("scrollback", inRange(...LIMITS.scrollback), (v) => Math.round(v as number));
-  for (const k of ["copyOnSelect", "confirmPaste", "confirmClose", "rightClickPaste", "secureKeyboardEntry", "ctrlCCopies", "ctrlVPastes", "backgroundBlur", "notifyLongCommands", "newTabsInCurrentFolder", "restoreSession", "showTabIcons", "autoUpdate"] as const) {
+  for (const k of [
+    "copyOnSelect", "confirmPaste", "confirmClose", "rightClickPaste", "secureKeyboardEntry", "ctrlCCopies", "ctrlVPastes",
+    "backgroundBlur", "notifyLongCommands", "newTabsInCurrentFolder", "restoreSession", "showTabIcons", "autoUpdate",
+    "autocompleteEnabled", "autocompleteGhost", "autocompletePopup", "autocompleteTabAccepts", "autocompleteImportShellHistory",
+    "sidebarVisible", "treeShowHidden", "treeRespectGitignore", "treeFollowTerminal", "treePreviewOnClick",
+    "commandBlocksEnabled", "paneMiniHeaders", "workflowsIncludeBuiltins", "workflowsIncludeProjectRecipes",
+  ] as const) {
     take(k, isBool);
   }
+  take("sidebarSide", (v) => v === "left" || v === "right");
+  take("sidebarWidth", inRange(...LIMITS.sidebarWidth), (v) => Math.round(v as number));
+  take("historyMaxEntries", inRange(...LIMITS.historyMaxEntries), (v) => Math.round(v as number));
   take("optionAsMeta", (v) => v === "none" || v === "left" || v === "right" || v === "both");
   // v0.1.0 had one switch for both Option keys.
   if (!("optionAsMeta" in src) && src.optionIsMeta === true) out.optionAsMeta = "both";

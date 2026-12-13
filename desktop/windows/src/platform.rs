@@ -166,6 +166,14 @@ pub fn screen_reader_active() -> bool {
     r.is_ok() && on.as_bool()
 }
 
+/// Reveals a file or folder selected in File Explorer.
+pub fn reveal_in_file_manager(path: &std::path::Path) -> std::io::Result<()> {
+    std::process::Command::new("explorer.exe")
+        .arg(format!("/select,{}", path.to_string_lossy()))
+        .spawn()
+        .map(|_| ())
+}
+
 /// For the self-test: the jump list was written, and the process list can be read (this
 /// app's own process has children: the WebView2 helpers).
 pub fn self_check() -> String {

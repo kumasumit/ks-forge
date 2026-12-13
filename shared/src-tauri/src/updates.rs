@@ -62,18 +62,24 @@ struct State {
 
 pub struct Updater {
     current: String,
+    /// The DEV variant (identifier `com.ks.forge.dev`): it never offers a production release;
+    /// new DEV builds come from the release workflow's rehearsals.
+    dev: bool,
     dir: PathBuf,
     found: Mutex<Option<Found>>,
     busy: AtomicBool,
 }
 
 impl Updater {
-    pub fn new(current: String, data_dir: &Path) -> Self {
-        Self { current, dir: data_dir.to_path_buf(), found: Mutex::new(None), busy: AtomicBool::new(false) }
+    pub fn new(current: String, data_dir: &Path, dev: bool) -> Self {
+        Self { current, dev, dir: data_dir.to_path_buf(), found: Mutex::new(None), busy: AtomicBool::new(false) }
     }
 
-    /// A tagged build, and no check in the last day.
+    /// A tagged build, and no check in the last day. Never for the DEV variant.
     pub fn due(&self) -> bool {
+        if self.dev {
+            return false;
+        }
         let last = std::fs::read(self.dir.join(STATE_FILE))
             .ok()
             .and_then(|b| serde_json::from_slice::<State>(&b).ok())
@@ -87,6 +93,9 @@ impl Updater {
     }
 
     pub async fn check(&self) -> Result<Check, Msg> {
+        if self.dev {
+            return Err(msg!("update.devBuild"));
+        }
         let repo = repo();
         let platform = Platform::current().ok_or_else(|| msg!("common.appUpdate.unreadable"))?;
         let json = fetch_text(&repo.releases_api_url(), &repo).await.map_err(|e| msg!("common.appUpdate.checkFailed", detail = e))?;
@@ -261,8 +270,9 @@ mod tests {
     #[test]
     fn the_daily_check_skips_development_builds() {
         let dir = std::env::temp_dir().join(format!("ksforge-upd-{}", std::process::id()));
-        assert!(!Updater::new("0.0.0".into(), &dir).due());
-        assert!(Updater::new("0.1.0".into(), &dir).due());
+        assert!(!Updater::new("0.0.0".into(), &dir, false).due());
+        assert!(Updater::new("0.1.0".into(), &dir, false).due());
+        assert!(!Updater::new("0.1.0".into(), &dir, true).due(), "DEV builds never check");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

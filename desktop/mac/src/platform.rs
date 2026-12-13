@@ -125,9 +125,11 @@ pub fn build_menu(handle: &AppHandle, text: &HashMap<String, MenuText>, secure: 
         .item(&item("newTab", "New Tab")?)
         .item(&item("newWindow", "New Window")?)
         .item(&item("duplicateTab", "Duplicate Tab")?)
+        .item(&item("reopenClosedTab", "Reopen Closed Tab")?)
         .separator()
         .item(&item("splitRight", "Split Right")?)
         .item(&item("splitDown", "Split Down")?)
+        .item(&item("toggleBroadcast", "Broadcast Input")?)
         .separator()
         .item(&item("renameTab", "Rename Tab")?)
         .separator()
@@ -144,11 +146,15 @@ pub fn build_menu(handle: &AppHandle, text: &HashMap<String, MenuText>, secure: 
         .item(&item("clear", "Clear")?)
         .build()?;
     let view = SubmenuBuilder::new(handle, label("menu.view", "View"))
+        .item(&item("toggleSidebar", "Project Folder Tree")?)
+        .item(&item("toggleComposer", "Command Composer")?)
+        .separator()
         .item(&item("fontBigger", "Bigger Text")?)
         .item(&item("fontSmaller", "Smaller Text")?)
         .item(&item("fontReset", "Normal Text Size")?)
         .separator()
         .item(&item("zoomPane", "Zoom Pane")?)
+        .item(&item("openWorkflows", "Workflows")?)
         .item(&item("palette", "Command Palette")?)
         .item(&item("nextTheme", "Next Theme")?)
         .separator()
@@ -369,6 +375,11 @@ pub fn set_secure_input(on: bool) {
         }
     }
     *s = on;
+}
+
+/// Reveals a file or folder selected in Finder.
+pub fn reveal_in_file_manager(path: &std::path::Path) -> std::io::Result<()> {
+    std::process::Command::new("open").arg("-R").arg(path).spawn().map(|_| ())
 }
 
 /// Whether VoiceOver is running.

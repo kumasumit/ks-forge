@@ -34,7 +34,7 @@ impl Windows {
             r.insert(label.clone(), request);
         }
         let mut b = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
-            .title("KS Forge")
+            .title(app.config().product_name.clone().unwrap_or_else(|| "KS Forge".into()))
             .inner_size(1100.0, 700.0)
             .min_inner_size(480.0, 300.0)
             // Shown at once: a window that was never on screen may not load its page. The dark

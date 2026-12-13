@@ -22,6 +22,9 @@ if [[ -z "$KSF_INTEGRATED" && $- == *i* ]]; then
     _ksf_ran=0
     printf '\e]7;file://%s%s\a' "$HOSTNAME" "$PWD"
     printf '\e]133;A\a'
+    if [[ "$PS1" != *$'\e]133;B'* ]]; then
+      PS1="${PS1}\[\e]133;B\a\]"
+    fi
     _ksf_at_prompt=1
     return "$_ksf_status"
   }
@@ -31,6 +34,10 @@ if [[ -z "$KSF_INTEGRATED" && $- == *i* ]]; then
       [[ $_ksf_at_prompt == 1 && $BASH_COMMAND != _ksf_begin* ]] || return 0
       _ksf_at_prompt=0
       _ksf_ran=1
+      local _ksf_c="${BASH_COMMAND//$'\n'/ }"
+      _ksf_c="${_ksf_c//$'\a'/ }"
+      _ksf_c="${_ksf_c//$'\e'/ }"
+      printf '\e]633;E;%s\a' "$_ksf_c"
       printf '\e]133;C\a'
     }
     trap '_ksf_preexec' DEBUG

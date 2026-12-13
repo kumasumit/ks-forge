@@ -1,6 +1,6 @@
-// One terminal pane: an xterm.js terminal drawn on the GPU (WebGL), connected to a shell on a
-// PTY in Rust. A session lives outside React: its element is moved between panes when the
-// layout changes, so splitting or zooming never restarts the shell or loses scrollback.
+// One terminal pane: an xterm.js terminal drawn on the GPU (pooled WebGL), connected to a
+// shell on a PTY in Rust. A session lives outside React: its element is moved between panes
+// when the layout changes, so splitting or zooming never restarts the shell or loses scrollback.
 
 import { Terminal, type ITheme, type IDecoration, type IMarker } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -13,14 +13,19 @@ import { fontStack, type Profile, type Settings } from "./settings.ts";
 import type { Theme } from "./themes.ts";
 import { folderFromOsc7, ligatureRanges } from "./text.ts";
 import type { Platform } from "./keys.ts";
+import { webglPool, type WebglOwner } from "./webglPool.ts";
+import { findErrorLineOffset, type BlockRecord } from "./blocks.ts";
+import { extractDiagnosticLinks, resolveDiagnosticPath } from "./diagnostics.ts";
 
 export interface SessionEvents {
-  /** The title, folder or running state changed. */
+  /** The title, folder, blocks or running state changed. */
   changed(): void;
   /** The shell ended. `code` 0 closes the pane. */
   exited(code: number): void;
-  /** A link was clicked with the modifier held. */
+  /** A web link was clicked with the modifier held. */
   openLink(url: string): void;
+  /** A file:line:col diagnostic link in output was clicked with modifier held. */
+  openDiagnostic(path: string, line: number): void;
   /** Text is about to be pasted; resolve false to cancel. */
   confirmPaste(text: string): Promise<boolean>;
   /** The pane got the keyboard focus (a click). */
@@ -29,8 +34,14 @@ export interface SessionEvents {
   contextMenu(x: number, y: number): void;
   /** The text of a failed write (shown once). */
   error(e: unknown): void;
-  /** A command ended (shell integration marks): how long it ran and its exit status. */
-  commandFinished(ms: number, code: number): void;
+  /** A command ended (shell integration marks): command text, CWD, duration, exit status. */
+  commandFinished(info: { command: string; cwd: string; ms: number; code: number; shell: string }): void;
+  /** Raw keyboard data was typed by the user in this pane (for Broadcast Input). */
+  userInput?(data: string): void;
+  /** Prompt input buffer changed (for Intelligent Autocomplete). */
+  promptInputChanged?(line: string): void;
+  /** Intercepts a key while at prompt (autocomplete navigation/acceptance). Return true if handled. */
+  handlePromptKey?(e: KeyboardEvent): boolean;
 }
 
 export interface SearchOptions {
@@ -39,9 +50,32 @@ export interface SearchOptions {
   regex: boolean;
 }
 
-const MAX_MARKS = 2000;
+export interface ProgressState {
+  /** 0 = hidden, 1 = normal, 2 = error, 3 = indeterminate, 4 = paused */
+  state: number;
+  percent: number;
+}
 
-export class Session {
+export interface CursorRect {
+  left: number;
+  top: number;
+  cellWidth: number;
+  cellHeight: number;
+}
+
+const MAX_MARKS = 2000;
+const MAX_BLOCKS = 400;
+
+interface InternalBlock extends BlockRecord {
+  promptMarker: IMarker | null;
+  outputMarker: IMarker | null;
+  endMarker: IMarker | null;
+  errorMarker: IMarker | null;
+}
+
+let blockSeq = 0;
+
+export class Session implements WebglOwner {
   readonly id: string;
   readonly element: HTMLDivElement;
   readonly term: Terminal;
@@ -50,9 +84,21 @@ export class Session {
   title = "";
   ptyId: number | null = null;
   exited = false;
+  /** Private/Incognito pane: never persists executed commands to history. */
+  incognito = false;
   /** The shell has printed something (until then the pane shows "Starting …"). */
   hasOutput = false;
+  /** True between OSC 133;B (prompt ready) and OSC 133;C (command running). */
+  atPrompt = false;
+  /** OSC 9;4 progress bar state (Cargo, Winget, ConEmu/WT progress). */
+  progress: ProgressState = { state: 0, percent: 0 };
+
   private commandStart = 0;
+  private pendingCommandText = "";
+  private inputStartMarker: IMarker | null = null;
+  private inputStartCol = 0;
+  private activeBlock: InternalBlock | null = null;
+  private _blocks: InternalBlock[] = [];
   /** macOS: the Option key last pressed, 1 = left, 2 = right (KeyboardEvent.location). */
   private altSide = 0;
   private pendingInput = "";
@@ -63,6 +109,7 @@ export class Session {
   private host: HTMLElement | null = null;
   private resizeObserver: ResizeObserver;
   private fitFrame = 0;
+  private promptFrame = 0;
   private prompts: IMarker[] = [];
   private failures: IDecoration[] = [];
   private joiner: number | null = null;
@@ -72,6 +119,7 @@ export class Session {
   private events: SessionEvents;
   private searchResults = { index: -1, count: 0 };
   private onSearchResults: ((index: number, count: number) => void) | null = null;
+  private existCache = new Map<string, boolean>();
 
   constructor(id: string, profile: Profile, cwd: string, settings: Settings, theme: Theme, platform: Platform, events: SessionEvents) {
     this.id = id;
@@ -105,13 +153,12 @@ export class Session {
     this.term.loadAddon(new Unicode11Addon());
     this.term.unicode.activeVersion = "11";
     this.term.loadAddon(new WebLinksAddon((e, uri) => this.link(e, uri)));
+    this.registerDiagnosticLinks();
     this.search.onDidChangeResults((r) => {
       this.searchResults = { index: r.resultIndex, count: r.resultCount };
       this.onSearchResults?.(r.resultIndex, r.resultCount);
     });
 
-    // macOS: only the left or right Option key acts as Meta when the setting says so; the
-    // other keeps typing special characters.
     this.element.addEventListener(
       "keydown",
       (e) => {
@@ -120,6 +167,9 @@ export class Session {
       true,
     );
     this.term.attachCustomKeyEventHandler((e) => {
+      if (e.type === "keydown" && this.atPrompt && this.isNormalBuffer() && this.events.handlePromptKey?.(e)) {
+        return false;
+      }
       const side = this.settings.optionAsMeta;
       if (this.platform !== "macos" || e.type !== "keydown" || !e.altKey || e.metaKey || e.ctrlKey) return true;
       if (side !== (this.altSide === 2 ? "right" : this.altSide === 1 ? "left" : "")) return true;
@@ -134,10 +184,15 @@ export class Session {
         if (d === "\r") void this.restart();
         return;
       }
-      // Before the shell's id is known (ConPTY asks for the cursor position at once, and
-      // xterm.js answers it), input is kept and sent as soon as the shell has started.
       if (this.ptyId === null) this.pendingInput += d;
-      else api.write(this.ptyId, d).catch((e) => this.events.error(e));
+      else {
+        api.write(this.ptyId, d).catch((e) => this.events.error(e));
+        this.events.userInput?.(d);
+      }
+      if (this.atPrompt) this.schedulePromptRead();
+    });
+    this.term.onCursorMove(() => {
+      if (this.atPrompt) this.schedulePromptRead();
     });
     this.term.onTitleChange((t) => {
       this.title = t;
@@ -150,14 +205,15 @@ export class Session {
       const folder = folderFromOsc7(data);
       if (folder) {
         this.cwd = folder;
+        this.existCache.clear();
         this.events.changed();
       }
       return true;
     });
     this.term.parser.registerOscHandler(133, (data) => this.mark(data));
+    this.term.parser.registerOscHandler(633, (data) => this.markVsCode(data));
+    this.term.parser.registerOscHandler(9, (data) => this.handleOsc9(data));
 
-    // Paste goes through one place, so the multi-line warning covers the menu, the keys and
-    // the right-click menu alike.
     this.element.addEventListener(
       "paste",
       (e) => {
@@ -184,6 +240,93 @@ export class Session {
     this.resizeObserver = new ResizeObserver(() => this.scheduleFit());
   }
 
+  /** Clickable `file:line:col` links in compiler/test output. */
+  private registerDiagnosticLinks(): void {
+    this.term.registerLinkProvider({
+      provideLinks: (y, callback) => {
+        const line = this.term.buffer.active.getLine(y - 1)?.translateToString(true) ?? "";
+        const found = extractDiagnosticLinks(line);
+        if (found.length === 0) return callback(undefined);
+        const blockCwd = this.cwdForLine(y - 1) || this.cwd;
+        const resolved = found.map((d) => ({ d, abs: resolveDiagnosticPath(blockCwd, d.path) }));
+        const unknown = resolved.filter((x) => !this.existCache.has(x.abs)).map((x) => x.abs);
+        const finish = () => {
+          const links = resolved
+            .filter((x) => this.existCache.get(x.abs))
+            .map(({ d, abs }) => ({
+              range: { start: { x: d.start + 1, y }, end: { x: d.end, y } },
+              text: d.raw,
+              activate: (e: MouseEvent) => {
+                const mod = this.platform === "macos" ? e.metaKey : e.ctrlKey;
+                if (mod) this.events.openDiagnostic(abs, d.line);
+              },
+            }));
+          callback(links.length > 0 ? links : undefined);
+        };
+        if (unknown.length === 0) return finish();
+        void api
+          .pathsExist(blockCwd, unknown)
+          .then((existing) => {
+            const set = new Set(existing);
+            for (const p of unknown) this.existCache.set(p, set.has(p));
+            finish();
+          })
+          .catch(() => callback(undefined));
+      },
+    });
+  }
+
+  private cwdForLine(lineNum: number): string {
+    for (let i = this._blocks.length - 1; i >= 0; i--) {
+      const b = this._blocks[i];
+      const start = b.promptMarker && !b.promptMarker.isDisposed ? b.promptMarker.line : b.promptLine;
+      if (lineNum >= start) return b.cwd;
+    }
+    return this.cwd;
+  }
+
+  // ----- WebGL Pooling -----
+
+  attachWebgl(): boolean {
+    if (this.webgl) return true;
+    if (!this.opened) return false;
+    try {
+      const gl = new WebglAddon();
+      gl.onContextLoss(() => {
+        gl.dispose();
+        this.webgl = null;
+        webglPool.forget(this.id);
+      });
+      this.term.loadAddon(gl);
+      this.webgl = gl;
+      return true;
+    } catch {
+      this.webgl = null;
+      return false;
+    }
+  }
+
+  detachWebgl(): void {
+    if (!this.webgl) return;
+    try {
+      this.webgl.dispose();
+    } catch {
+      // Ignore disposal errors when switching renderer.
+    }
+    this.webgl = null;
+  }
+
+  /** Called when this pane becomes visible or hidden (tab switch) to manage the GPU context pool. */
+  setVisible(visible: boolean): void {
+    if (!this.opened) return;
+    if (visible) {
+      webglPool.acquire(this);
+      this.scheduleFit();
+    } else {
+      webglPool.release(this.id);
+    }
+  }
+
   /** Puts the terminal into `host` (a pane), opening it and starting the shell the first time. */
   attach(host: HTMLElement): void {
     if (this.host === host && this.element.parentElement === host) return;
@@ -194,11 +337,12 @@ export class Session {
     if (!this.opened) {
       this.opened = true;
       this.term.open(this.element);
-      this.loadWebgl();
+      webglPool.acquire(this);
       this.applyLigatures();
       this.fitNow();
       void this.start();
     } else {
+      webglPool.acquire(this);
       this.scheduleFit();
     }
   }
@@ -209,30 +353,139 @@ export class Session {
     this.host = null;
   }
 
-  private loadWebgl(): void {
-    try {
-      const gl = new WebglAddon();
-      gl.onContextLoss(() => {
-        // The GPU was reset: drop to the DOM renderer rather than show nothing.
-        gl.dispose();
-        this.webgl = null;
-      });
-      this.term.loadAddon(gl);
-      this.webgl = gl;
-    } catch {
-      this.webgl = null;
-    }
-  }
-
   get renderer(): "webgl" | "dom" {
     return this.webgl ? "webgl" : "dom";
+  }
+
+  get blocks(): readonly BlockRecord[] {
+    return this._blocks.map((b) => ({
+      ...b,
+      promptLine: b.promptMarker && !b.promptMarker.isDisposed ? b.promptMarker.line : b.promptLine,
+      outputLine: b.outputMarker && !b.outputMarker.isDisposed ? b.outputMarker.line : b.outputLine,
+      endLine: b.endMarker && !b.endMarker.isDisposed ? b.endMarker.line : b.endLine,
+      errorLine: b.errorMarker && !b.errorMarker.isDisposed ? b.errorMarker.line : b.errorLine,
+    }));
+  }
+
+  /** Returns the latest completed command block (or null). */
+  get latestBlock(): BlockRecord | null {
+    const list = this.blocks;
+    return list.length > 0 ? list[list.length - 1] : null;
+  }
+
+  /** Extracts plain text output of `block` from xterm's scrollback buffer. */
+  getBlockOutput(blockId: string): string {
+    const b = this._blocks.find((x) => x.id === blockId);
+    if (!b) return "";
+    const start = b.outputMarker && !b.outputMarker.isDisposed ? b.outputMarker.line : b.outputLine;
+    const end = b.endMarker && !b.endMarker.isDisposed ? b.endMarker.line : this.term.buffer.active.baseY + this.term.buffer.active.cursorY;
+    const buf = this.term.buffer.active;
+    const lines: string[] = [];
+    for (let y = Math.max(0, start); y < Math.min(buf.length, end); y++) {
+      lines.push(buf.getLine(y)?.translateToString(true) ?? "");
+    }
+    return lines.join("\n").trimEnd();
+  }
+
+  /** Exports all visible + scrollback lines as plain text. */
+  exportScrollbackText(): string {
+    const buf = this.term.buffer.active;
+    const lines: string[] = [];
+    for (let i = 0; i < buf.length; i++) {
+      lines.push(buf.getLine(i)?.translateToString(true) ?? "");
+    }
+    return lines.join("\n").replace(/\n+$/, "\n");
+  }
+
+  /** Searches scrollback buffer lines (used by Multi-Pane Search). */
+  searchBufferLines(query: string, opts: SearchOptions, limit = 30): { line: number; text: string }[] {
+    if (!query) return [];
+    let re: RegExp;
+    try {
+      const src = opts.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const bounded = opts.wholeWord ? `\\b${src}\\b` : src;
+      re = new RegExp(bounded, opts.caseSensitive ? "" : "i");
+    } catch {
+      return [];
+    }
+    const buf = this.term.buffer.active;
+    const hits: { line: number; text: string }[] = [];
+    for (let i = buf.length - 1; i >= 0 && hits.length < limit; i--) {
+      const text = buf.getLine(i)?.translateToString(true) ?? "";
+      if (re.test(text)) hits.push({ line: i, text: text.trim().slice(0, 140) });
+    }
+    return hits.reverse();
+  }
+
+  isNormalBuffer(): boolean {
+    return this.term.buffer.active.type === "normal";
+  }
+
+  /** Reads the user's current editable command line from the OSC 133;B input anchor up to cursor. */
+  getPromptInput(): string {
+    if (!this.atPrompt || !this.isNormalBuffer() || !this.inputStartMarker || this.inputStartMarker.isDisposed) return "";
+    const buf = this.term.buffer.active;
+    const startY = this.inputStartMarker.line;
+    const cursorY = buf.baseY + buf.cursorY;
+    const cursorX = buf.cursorX;
+    if (cursorY < startY || cursorY - startY > 8) return "";
+    let out = "";
+    for (let y = startY; y <= cursorY; y++) {
+      const row = buf.getLine(y)?.translateToString(false) ?? "";
+      const from = y === startY ? this.inputStartCol : 0;
+      const to = y === cursorY ? cursorX : row.length;
+      if (to >= from) out += row.slice(from, to);
+    }
+    return out;
+  }
+
+  /** True when the terminal cursor is at the visual end of the current command input. */
+  isCursorAtEndOfInput(): boolean {
+    if (!this.atPrompt || !this.isNormalBuffer()) return false;
+    const buf = this.term.buffer.active;
+    const line = buf.getLine(buf.baseY + buf.cursorY)?.translateToString(true) ?? "";
+    const after = line.slice(buf.cursorX);
+    // Treat empty tail or large RPROMPT gap (4+ leading spaces) as end-of-input.
+    return after.length === 0 || /^\s{4,}/.test(after);
+  }
+
+  /** Pixel geometry of the active terminal cursor relative to `.pane-host`. */
+  getCursorRect(): CursorRect | null {
+    const screen = this.element.querySelector(".xterm-screen") as HTMLElement | null;
+    if (!screen || this.term.cols <= 0 || this.term.rows <= 0) return null;
+    const rect = screen.getBoundingClientRect();
+    const hostRect = this.host?.getBoundingClientRect();
+    if (!hostRect || rect.width === 0 || rect.height === 0) return null;
+    const cellWidth = rect.width / this.term.cols;
+    const cellHeight = rect.height / this.term.rows;
+    const buf = this.term.buffer.active;
+    return {
+      left: rect.left - hostRect.left + buf.cursorX * cellWidth,
+      top: rect.top - hostRect.top + buf.cursorY * cellHeight,
+      cellWidth,
+      cellHeight,
+    };
+  }
+
+  private schedulePromptRead(): void {
+    if (this.promptFrame) return;
+    this.promptFrame = requestAnimationFrame(() => {
+      this.promptFrame = 0;
+      if (!this.atPrompt || !this.isNormalBuffer()) {
+        this.events.promptInputChanged?.("");
+        return;
+      }
+      this.events.promptInputChanged?.(this.getPromptInput());
+    });
   }
 
   private async start(): Promise<void> {
     this.exited = false;
     this.hasOutput = false;
+    this.atPrompt = false;
     this.pendingInput = "";
     this.prompts = [];
+    this._blocks = [];
     try {
       this.ptyId = await api.spawn(
         {
@@ -249,7 +502,9 @@ export class Session {
             this.hasOutput = true;
             this.events.changed();
           }
-          this.term.write(bytes);
+          this.term.write(bytes, () => {
+            if (this.atPrompt) this.schedulePromptRead();
+          });
         },
       );
       this.lastSize = { cols: this.term.cols, rows: this.term.rows };
@@ -274,6 +529,8 @@ export class Session {
   handleExit(code: number): void {
     this.ptyId = null;
     this.exited = true;
+    this.atPrompt = false;
+    this.progress = { state: 0, percent: 0 };
     this.events.exited(code);
   }
 
@@ -325,17 +582,15 @@ export class Session {
     const transparent = settings.backgroundBlur;
     if (o.allowTransparency !== transparent) {
       o.allowTransparency = transparent;
-      // The WebGL renderer reads transparency when it starts.
       if (this.webgl) {
-        this.webgl.dispose();
-        this.webgl = null;
-        this.loadWebgl();
+        this.detachWebgl();
+        webglPool.forget(this.id);
+        webglPool.acquire(this);
       }
     }
     o.theme = xtermTheme(theme, transparent ? settings.backgroundOpacity : 1);
     this.applyLigatures();
     if (fontChanged && this.webgl) {
-      // The WebGL glyph atlas holds the old font's glyphs.
       this.webgl.clearTextureAtlas();
     }
     this.scheduleFit();
@@ -362,16 +617,37 @@ export class Session {
     if (withModifier) this.events.openLink(uri);
   }
 
-  /** OSC 133: A = a prompt starts, C = a command starts, D;<code> = it ended. */
+  /** OSC 633;E;<cmd>: captures exact executed command line from shell integration. */
+  private markVsCode(data: string): boolean {
+    const semi = data.indexOf(";");
+    const kind = semi >= 0 ? data.slice(0, semi) : data;
+    const rest = semi >= 0 ? data.slice(semi + 1) : "";
+    if (kind === "E") {
+      this.pendingCommandText = rest.trim();
+    }
+    return true;
+  }
+
+  /** OSC 9;4;<state>;<percent>: progress bar reported by CLI tools (Cargo, Winget, etc.). */
+  private handleOsc9(data: string): boolean {
+    const parts = data.split(";");
+    if (parts[0] !== "4") return false;
+    const state = Number(parts[1] ?? 0);
+    const percent = Math.max(0, Math.min(100, Number(parts[2] ?? 0)));
+    if (Number.isFinite(state)) {
+      this.progress = { state, percent: Number.isFinite(percent) ? percent : 0 };
+      this.events.changed();
+    }
+    return true;
+  }
+
+  /** OSC 133: A = prompt start, B = input start, C = command start, D;<code> = command end. */
   private mark(data: string): boolean {
     const [kind, arg] = data.split(";");
-    if (kind === "C") {
-      this.commandStart = Date.now();
-    } else if (kind === "D" && this.commandStart) {
-      this.events.commandFinished(Date.now() - this.commandStart, Number(arg) || 0);
-      this.commandStart = 0;
-    }
+    const buf = this.term.buffer.active;
+
     if (kind === "A") {
+      this.atPrompt = false;
       const m = this.term.registerMarker(0);
       if (m) {
         this.prompts.push(m);
@@ -380,23 +656,107 @@ export class Session {
         });
         if (this.prompts.length > MAX_MARKS) this.prompts.shift()?.dispose();
       }
-    } else if (kind === "D" && arg && arg !== "0") {
-      // The command's prompt line gets a red mark at the left edge and in the scroll bar.
-      const prompt = this.prompts[this.prompts.length - 1];
-      if (prompt && !prompt.isDisposed) {
-        const d = this.term.registerDecoration({
-          marker: prompt,
-          x: 0,
-          width: 1,
-          layer: "top",
-          overviewRulerOptions: { color: "#f0607a", position: "left" },
+      this.inputStartMarker = m ?? null;
+      this.inputStartCol = buf.cursorX;
+    } else if (kind === "B") {
+      const m = this.term.registerMarker(0);
+      if (m) this.inputStartMarker = m;
+      this.inputStartCol = buf.cursorX;
+      this.atPrompt = true;
+      this.events.promptInputChanged?.("");
+      this.events.changed();
+    } else if (kind === "C") {
+      const typed = this.pendingCommandText || this.getPromptInput().trim();
+      this.pendingCommandText = "";
+      this.atPrompt = false;
+      this.events.promptInputChanged?.("");
+      this.commandStart = Date.now();
+      const promptMarker = this.prompts[this.prompts.length - 1] ?? null;
+      const outputMarker = this.term.registerMarker(0) ?? null;
+      const absY = buf.baseY + buf.cursorY;
+      this.activeBlock = {
+        id: `b${++blockSeq}`,
+        command: typed,
+        cwd: this.cwd,
+        promptLine: promptMarker && !promptMarker.isDisposed ? promptMarker.line : absY,
+        inputLine: this.inputStartMarker && !this.inputStartMarker.isDisposed ? this.inputStartMarker.line : absY,
+        inputCol: this.inputStartCol,
+        outputLine: outputMarker ? outputMarker.line : absY,
+        endLine: absY,
+        startedAt: this.commandStart,
+        finishedAt: 0,
+        exitCode: null,
+        errorLine: null,
+        promptMarker,
+        outputMarker,
+        endMarker: null,
+        errorMarker: null,
+      };
+    } else if (kind === "D") {
+      const code = Number(arg) || 0;
+      const now = Date.now();
+      const ms = this.commandStart ? now - this.commandStart : 0;
+      this.commandStart = 0;
+      const endMarker = this.term.registerMarker(0) ?? null;
+      const endY = endMarker ? endMarker.line : buf.baseY + buf.cursorY;
+
+      if (this.activeBlock) {
+        const blk = this.activeBlock;
+        blk.endMarker = endMarker;
+        blk.endLine = endY;
+        blk.finishedAt = now;
+        blk.exitCode = code;
+        if (code !== 0) {
+          const outStart = blk.outputMarker && !blk.outputMarker.isDisposed ? blk.outputMarker.line : blk.outputLine;
+          const sample: string[] = [];
+          for (let y = outStart; y < Math.min(buf.length, endY) && sample.length < 400; y++) {
+            sample.push(buf.getLine(y)?.translateToString(true) ?? "");
+          }
+          const off = findErrorLineOffset(sample);
+          if (off >= 0) {
+            const targetLine = outStart + off;
+            blk.errorLine = targetLine;
+            const relOffset = targetLine - (buf.baseY + buf.cursorY);
+            blk.errorMarker = this.term.registerMarker(relOffset) ?? null;
+          }
+        }
+        this._blocks.push(blk);
+        if (this._blocks.length > MAX_BLOCKS) {
+          const old = this._blocks.shift();
+          old?.outputMarker?.dispose();
+          old?.endMarker?.dispose();
+          old?.errorMarker?.dispose();
+        }
+        this.activeBlock = null;
+        this.events.commandFinished({
+          command: blk.command,
+          cwd: blk.cwd,
+          ms,
+          code,
+          shell: this.profile.id,
         });
-        if (d) {
-          d.onRender((el) => el.classList.add("failed-mark"));
-          this.failures.push(d);
-          if (this.failures.length > MAX_MARKS) this.failures.shift()?.dispose();
+      } else if (ms > 0) {
+        this.events.commandFinished({ command: "", cwd: this.cwd, ms, code, shell: this.profile.id });
+      }
+
+      if (arg && arg !== "0") {
+        const prompt = this.prompts[this.prompts.length - 1];
+        if (prompt && !prompt.isDisposed) {
+          const d = this.term.registerDecoration({
+            marker: prompt,
+            x: 0,
+            width: 1,
+            layer: "top",
+            overviewRulerOptions: { color: "#f0607a", position: "left" },
+          });
+          if (d) {
+            d.onRender((el) => el.classList.add("failed-mark"));
+            this.failures.push(d);
+            if (this.failures.length > MAX_MARKS) this.failures.shift()?.dispose();
+          }
         }
       }
+      this.events.changed();
     }
     return true;
   }
@@ -408,6 +768,20 @@ export class Session {
     const target = dir < 0 ? [...lines].reverse().find((l) => l < top) : lines.find((l) => l > top);
     if (target !== undefined) this.term.scrollToLine(target);
     else if (dir > 0) this.term.scrollToBottom();
+  }
+
+  /** Scrolls to the previous (-1) or next (+1) failed command or matching error line. */
+  jumpError(dir: -1 | 1): boolean {
+    const top = this.term.buffer.active.viewportY;
+    const lines = this.blocks
+      .filter((b) => b.exitCode !== null && b.exitCode !== 0)
+      .map((b) => (b.errorLine !== null ? b.errorLine : b.promptLine));
+    const target = dir < 0 ? [...lines].reverse().find((l) => l < top) : lines.find((l) => l > top);
+    if (target !== undefined) {
+      this.term.scrollToLine(Math.max(0, target - 1));
+      return true;
+    }
+    return false;
   }
 
   async paste(text: string): Promise<void> {
@@ -425,10 +799,15 @@ export class Session {
     }
   }
 
-  /** Types text into the shell as if typed (dropped files' paths). */
+  /** Types text into the shell as if typed (dropped files' paths, workflows, quick cd). */
   typeText(text: string): void {
     if (this.ptyId !== null && !this.exited) void api.write(this.ptyId, text);
     this.term.focus();
+  }
+
+  /** Writes raw bytes without stealing focus (used by Broadcast Input to sibling panes). */
+  sendRaw(data: string): void {
+    if (this.ptyId !== null && !this.exited) void api.write(this.ptyId, data);
   }
 
   setScreenReaderMode(on: boolean): void {
@@ -470,15 +849,16 @@ export class Session {
     this.term.clearSelection();
   }
 
-  /** Whether a program other than the shell is running in front (macOS only). */
   kill(): void {
     if (this.ptyId !== null) void api.kill(this.ptyId);
   }
 
   dispose(): void {
+    webglPool.release(this.id);
     this.kill();
     this.resizeObserver.disconnect();
     if (this.fitFrame) cancelAnimationFrame(this.fitFrame);
+    if (this.promptFrame) cancelAnimationFrame(this.promptFrame);
     this.term.dispose();
     this.element.remove();
   }

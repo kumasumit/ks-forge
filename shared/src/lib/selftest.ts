@@ -153,6 +153,33 @@ export async function runSelfTest(): Promise<void> {
     if (leaves(app.tab!.root).length !== 2) throw new Error("close pane failed");
     step("close pane ok");
 
+    // 10. Project Folder Tree, Workflows, Autocomplete & History local IPC round-trip.
+    const cwd = app.sessions.get(pane)!.cwd;
+    const page = await api.treeListDir(cwd, false, 0, 50);
+    if (!Array.isArray(page.entries)) throw new Error("treeListDir failed");
+    app.toggleSidebar(true);
+    if (!app.state.sidebarOpen) throw new Error("sidebar did not open");
+    app.toggleSidebar(false);
+    app.saveWorkflow({
+      id: "selftest-wf",
+      name: "SelfTest Echo",
+      description: "Test workflow",
+      category: "custom",
+      tags: ["test"],
+      command: "echo {{word}}",
+      params: [{ name: "word", defaultValue: "ok" }],
+      runMode: "insert",
+      source: "user",
+    });
+    await until("workflow saved", async () => {
+      const wfText = await api.readWorkflows();
+      return !!wfText && wfText.includes("selftest-wf");
+    });
+    await api.historyRecord("echo ksforge-hist-check", cwd, 0, 12, "zsh", 1000);
+    const histHits = await api.historyQuery("echo ksforge-hist", cwd, 5, true);
+    if (!histHits.some((h) => h.command === "echo ksforge-hist-check")) throw new Error("history query missed recorded command");
+    step("tree, workflows and autocomplete ok");
+
     await invoke("selftest_report", { ok: true, report: steps.join(" | ") });
   } catch (e) {
     // What the first pane showed, to tell a slow shell from a missing prompt report.

@@ -1,11 +1,24 @@
-// The app's state and everything the user can do: tabs, split panes, the overlays (command
-// palette, settings, find), dialogs, the settings file and app updates. React components
-// read the state through `useApp` and call the methods; terminal sessions live beside the
-// state, keyed by pane id.
+// The app's state and everything the user can do: tabs, split panes, project folder tree,
+// workflows, intelligent autocomplete, command blocks, overlays, dialogs, settings and updates.
+// React components read state through `useApp` and call methods; terminal sessions live beside
+// the state, keyed by pane id.
 
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createUpdateStore, MAC_QUIT_AFTER_MS, type CheckResult, type Opened, type UpdateStore } from "ks-utility";
-import { api, onMenu, onOpenRequest, onPtyExit, onSettingsFile, onSettingsSynced, type AppInfo } from "./tauri.ts";
+import {
+  api,
+  onMenu,
+  onOpenRequest,
+  onPtyExit,
+  onSettingsFile,
+  onSettingsSynced,
+  onWorkflowsFile,
+  onWorkflowsSynced,
+  type AppInfo,
+  type GitRefs,
+  type ProjectRecipe,
+  type RankedHistory,
+} from "./tauri.ts";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { activeThemeId, LIMITS, normalize, parseFile, serialize, type FoundShell, type Profile, type Settings } from "./settings.ts";
@@ -16,6 +29,20 @@ import { Session } from "./session.ts";
 import { parseLayout, renameLeaves, type SavedLayout, type SavedPane } from "./layoutStore.ts";
 import { baseName, pasteWarning } from "./text.ts";
 import { errorText, isMsg, setLanguage, t, tk, type TextKey } from "./i18n.ts";
+import {
+  autoParameterizeCommand,
+  BUILT_IN_WORKFLOWS,
+  isDestructiveCommand,
+  parseWorkflowsFile,
+  parseWorkspacesFile,
+  renderTemplate,
+  resolveCommandForPlatform,
+  serializeWorkflows,
+  type SavedWorkspace,
+  type Workflow,
+} from "./workflows.ts";
+import { buildCompletions, pathHintForContext, ptyDeltaForSuggestion, type Suggestion } from "./completer.ts";
+import { parseCommandContext, type CommandContext } from "./cmdLexer.ts";
 
 export interface Tab {
   id: string;
@@ -26,6 +53,8 @@ export interface Tab {
   title: string;
   icon: string;
   color: string;
+  /** When true, typing in any pane of this tab broadcasts to all sibling panes. */
+  broadcast?: boolean;
 }
 
 export interface Dialog {
@@ -52,32 +81,71 @@ export interface Menu {
   items: (MenuItem | "separator")[];
 }
 
-export type Overlay = "none" | "palette" | "settings";
+export type Overlay = "none" | "palette" | "settings" | "workflow-editor";
+export type PaletteMode = "all" | "workflows" | "history" | "files";
+
+export interface AutocompleteState {
+  paneId: string;
+  line: string;
+  context: CommandContext | null;
+  ghostSuffix: string;
+  ghostFull: string;
+  items: Suggestion[];
+  selectedIndex: number;
+  popupOpen: boolean;
+}
+
+export interface PreviewTarget {
+  path: string;
+  line?: number;
+}
+
+interface ClosedTabSnapshot {
+  tab: Tab;
+  panes: Record<string, SavedPane>;
+}
 
 export interface State {
   ready: boolean;
   info: AppInfo | null;
   platform: Platform;
   settings: Settings;
-  /** Settings that were ignored when the file was read. */
   problems: string[];
-  /** The file is not valid JSON; the app keeps its last good settings. */
   fileBroken: boolean;
   found: FoundShell[];
   systemDark: boolean;
   tabs: Tab[];
   activeTab: string;
   overlay: Overlay;
+  paletteMode: PaletteMode;
   settingsSection: string;
-  /** Find bar open in the active pane. */
   searching: boolean;
+  searchAllPanes: boolean;
+  composerOpen: boolean;
   dialog: Dialog | null;
   menu: Menu | null;
   renaming: string | null;
   toast: string | null;
   fontDelta: number;
-  /** Bumped when a session's title, folder or state changes, so tab titles redraw. */
   revision: number;
+  // Project Folder Tree & Preview
+  sidebarOpen: boolean;
+  sidebarPinnedRoot: string;
+  sidebarWidth: number;
+  sidebarFilterFocusRev: number;
+  recentProjects: string[];
+  preview: PreviewTarget | null;
+  // Workflows, Recipes, Workspaces & SSH
+  userWorkflows: Workflow[];
+  projectWorkflows: Workflow[];
+  projectWorkflowsRoot: string;
+  projectRecipes: ProjectRecipe[];
+  projectRecipesRoot: string;
+  workspaces: SavedWorkspace[];
+  sshHosts: string[];
+  editingWorkflow: Workflow | null;
+  // Autocomplete
+  autocomplete: AutocompleteState;
 }
 
 let counter = 0;
@@ -86,6 +154,17 @@ const newId = (prefix: string) => `${prefix}${Date.now().toString(36)}${(++count
 function guessPlatform(): Platform {
   return /Mac/.test(navigator.platform) ? "macos" : /Win/.test(navigator.platform) ? "windows" : "linux";
 }
+
+const EMPTY_AC: AutocompleteState = {
+  paneId: "",
+  line: "",
+  context: null,
+  ghostSuffix: "",
+  ghostFull: "",
+  items: [],
+  selectedIndex: 0,
+  popupOpen: false,
+};
 
 export class App {
   state: State;
@@ -96,14 +175,23 @@ export class App {
   private saveTimer = 0;
   private toastTimer = 0;
   private table = new Map<string, ActionId>();
+  private closedTabs: ClosedTabSnapshot[] = [];
+  private trustedProjectRoots = new Set<string>();
+  // Autocomplete caches & async cancellation
+  private pathCommandsCache: string[] = [];
+  private gitRefsCache = new Map<string, { at: number; refs: GitRefs }>();
+  private acGen = 0;
+  private acTimer = 0;
+  private lastRecipeCwd = "";
 
   constructor() {
     const platform = guessPlatform();
+    const initialSettings = normalize({}, [], platform).settings;
     this.state = {
       ready: false,
       info: null,
       platform,
-      settings: normalize({}, [], platform).settings,
+      settings: initialSettings,
       problems: [],
       fileBroken: false,
       found: [],
@@ -111,14 +199,32 @@ export class App {
       tabs: [],
       activeTab: "",
       overlay: "none",
+      paletteMode: "all",
       settingsSection: "general",
       searching: false,
+      searchAllPanes: false,
+      composerOpen: false,
       dialog: null,
       menu: null,
       renaming: null,
       toast: null,
       fontDelta: 0,
       revision: 0,
+      sidebarOpen: false,
+      sidebarPinnedRoot: "",
+      sidebarWidth: initialSettings.sidebarWidth,
+      sidebarFilterFocusRev: 0,
+      recentProjects: [],
+      preview: null,
+      userWorkflows: [],
+      projectWorkflows: [],
+      projectWorkflowsRoot: "",
+      projectRecipes: [],
+      projectRecipesRoot: "",
+      workspaces: [],
+      sshHosts: [],
+      editingWorkflow: null,
+      autocomplete: EMPTY_AC,
     };
     this.updates = createUpdateStore(
       {
@@ -154,12 +260,29 @@ export class App {
   // ----- Start-up -----
 
   async start(): Promise<void> {
-    const [info, found, text] = await Promise.all([api.appInfo(), api.shells().catch(() => []), api.readSettings().catch(() => null)]);
+    const [info, found, text, wfText, wsText] = await Promise.all([
+      api.appInfo(),
+      api.shells().catch(() => []),
+      api.readSettings().catch(() => null),
+      api.readWorkflows().catch(() => null),
+      api.readWorkspaces().catch(() => null),
+    ]);
     const raw = parseFile(text);
     const { settings, problems } = normalize(raw ?? {}, found, info.platform);
     this.table = bindingTable(settings.keybindings, info.platform);
     setLanguage(settings.language);
-    this.set({ info, platform: info.platform, found, settings, problems, fileBroken: raw === null });
+    this.set({
+      info,
+      platform: info.platform,
+      found,
+      settings,
+      sidebarOpen: settings.sidebarVisible,
+      sidebarWidth: settings.sidebarWidth,
+      problems,
+      fileBroken: raw === null,
+      userWorkflows: parseWorkflowsFile(wfText, "user"),
+      workspaces: parseWorkspacesFile(wsText),
+    });
     this.applyChrome();
     if (text === null) this.save();
     this.updates.setCurrent(info.version);
@@ -170,16 +293,18 @@ export class App {
     });
     window.addEventListener("keydown", (e) => this.onKey(e), true);
     void onPtyExit(({ id, code }) => this.byPty.get(id)?.handleExit(code));
-    void onSettingsFile((text) => this.onSettingsFileChanged(text));
-    void onSettingsSynced((text) => this.onSettingsFileChanged(text, false));
+    void onSettingsFile((t) => this.onSettingsFileChanged(t));
+    void onSettingsSynced((t) => this.onSettingsFileChanged(t, false));
+    void onWorkflowsFile((t) => this.set({ userWorkflows: parseWorkflowsFile(t, "user") }));
+    void onWorkflowsSynced((t) => this.set({ userWorkflows: parseWorkflowsFile(t, "user") }));
     void onMenu((id) => {
       if (id === "secureKeyboardEntry") this.updateSettings({ secureKeyboardEntry: !this.state.settings.secureKeyboardEntry });
       else if (isAction(id)) void this.run(id);
     });
     void onOpenRequest((r) => {
       this.newTab(r.profile ?? undefined, r.cwd ?? undefined);
+      if (r.cwd) this.rememberProject(r.cwd);
     });
-    // Files dropped on a pane type their paths there, quoted for the shell.
     void getCurrentWebview().onDragDropEvent((e) => {
       if (e.payload.type !== "drop" || e.payload.paths.length === 0) return;
       const ratio = window.devicePixelRatio || 1;
@@ -197,21 +322,31 @@ export class App {
     const request = await api.windowRequest().catch(() => null);
     if (!(request?.layout && this.restore(request.layout))) {
       this.newTab(request?.profile ?? undefined, request?.cwd ?? undefined);
+      if (request?.cwd) this.rememberProject(request.cwd);
     }
     this.set({ ready: true });
     this.subscribe(() => this.scheduleSessionSave());
     void this.syncSystem();
     void getCurrentWindow().show();
     this.scheduleUpdateChecks();
+
+    // Deferred background warmups so startup-to-first-prompt stays fast.
+    setTimeout(() => {
+      if (this.state.settings.autocompleteImportShellHistory) {
+        void api.historyImportShells().catch(() => {});
+      }
+      void api.completeCommands().then((cmds) => { this.pathCommandsCache = cmds; }).catch(() => {});
+      void api.sshHosts().then((hosts) => this.set({ sshHosts: hosts })).catch(() => {});
+    }, 600);
   }
 
   private scheduleUpdateChecks(): void {
     const tick = async () => {
-      if (!this.state.settings.autoUpdate) return;
+      if (!this.state.settings.autoUpdate || this.state.info?.dev) return;
       try {
         if (await api.updateDue()) await this.updates.checkNow();
       } catch {
-        // Automatic checks fail silently (ks-utility specs/app-update.md).
+        // Automatic checks fail silently.
       }
     };
     setTimeout(tick, 10_000);
@@ -234,7 +369,6 @@ export class App {
     return [...BUILT_IN_THEMES, ...this.state.settings.customThemes];
   }
 
-  /** The settings with the font zoom (Cmd + / −) applied. */
   private effective(): Settings {
     const s = this.state.settings;
     const size = Math.min(LIMITS.fontSize[1], Math.max(LIMITS.fontSize[0], s.fontSize + this.state.fontDelta));
@@ -248,7 +382,12 @@ export class App {
     }
     this.table = bindingTable(settings.keybindings, this.state.platform);
     if (patch.language) setLanguage(patch.language);
-    this.set({ settings, fileBroken: false, problems: [] });
+    this.set({
+      settings,
+      sidebarWidth: patch.sidebarWidth ?? this.state.sidebarWidth,
+      fileBroken: false,
+      problems: [],
+    });
     this.applyChrome();
     this.applySettingsToSessions();
     this.save();
@@ -271,7 +410,7 @@ export class App {
     const { settings, problems } = normalize(raw, this.state.found, this.state.platform);
     this.table = bindingTable(settings.keybindings, this.state.platform);
     setLanguage(settings.language);
-    this.set({ settings, problems, fileBroken: false });
+    this.set({ settings, sidebarWidth: settings.sidebarWidth, problems, fileBroken: false });
     this.applyChrome();
     this.applySettingsToSessions();
     void this.syncSystem();
@@ -286,7 +425,6 @@ export class App {
     }
   }
 
-  /** The window's colours follow the terminal theme. */
   private applyChrome(): void {
     const th = this.theme;
     const accent = this.state.settings.accent || th.accent;
@@ -296,6 +434,10 @@ export class App {
     root.style.setProperty("--accent", accent);
     root.style.setProperty("--danger", th.red);
     root.style.setProperty("--ok", th.green);
+    root.style.setProperty("--warn", th.yellow);
+    root.style.setProperty("--info", th.blue);
+    root.style.setProperty("--cyan", th.cyan);
+    root.style.setProperty("--magenta", th.magenta);
     root.style.colorScheme = th.dark ? "dark" : "light";
     root.dataset.dark = String(th.dark);
     root.dataset.platform = this.state.platform;
@@ -326,6 +468,9 @@ export class App {
     const session = new Session(id, profile, cwd, this.effective(), this.themeFor(profile.theme), this.state.platform, {
       changed: () => {
         if (session.ptyId !== null) this.byPty.set(session.ptyId, session);
+        if (session.id === this.session?.id && session.cwd && session.cwd !== this.lastRecipeCwd) {
+          this.refreshProjectContext(session.cwd);
+        }
         this.bump();
         this.updateWindowTitle();
       },
@@ -338,15 +483,36 @@ export class App {
         }
       },
       openLink: (url) => api.openUrl(url).catch((e) => this.showToast(errorText(e))),
+      openDiagnostic: (path, line) => this.openPreview(path, line),
       confirmPaste: (text) => this.confirmPaste(text),
       focused: () => this.focusPane(id),
       contextMenu: (x, y) => this.paneMenu(id, x, y),
       error: (e) => this.showToast(errorText(e)),
-      commandFinished: (ms, code) => void this.commandFinished(session, ms, code),
+      commandFinished: ({ command, cwd: cmdCwd, ms, code, shell }) => {
+        if (command && !session.incognito) {
+          void api.historyRecord(command, cmdCwd, code, ms, shell, this.state.settings.historyMaxEntries).catch(() => {});
+        }
+        // Invalidate git refs cache for that repo after a git command finishes.
+        if (command.trimStart().startsWith("git ")) {
+          this.gitRefsCache.delete(cmdCwd);
+        }
+        void this.commandFinished(session, ms, code);
+      },
+      userInput: (data) => this.maybeBroadcastInput(id, data),
+      promptInputChanged: (line) => this.onPromptInputChanged(id, line),
+      handlePromptKey: (e) => this.handleAutocompleteKey(id, e),
     });
     this.sessions.set(id, session);
     if (this.screenReader) session.setScreenReaderMode(true);
     return session;
+  }
+
+  private maybeBroadcastInput(sourcePaneId: string, data: string): void {
+    const tab = this.state.tabs.find((x) => L.contains(x.root, sourcePaneId));
+    if (!tab?.broadcast) return;
+    for (const pid of L.leaves(tab.root)) {
+      if (pid !== sourcePaneId) this.sessions.get(pid)?.sendRaw(data);
+    }
   }
 
   private currentFolder(): string {
@@ -359,16 +525,29 @@ export class App {
       this.showToast(t("error.noProfile"));
       return;
     }
-    // Windows: an administrator profile opens in an elevated copy of the app (UAC asks).
     if (profile.runAsAdmin && this.state.platform === "windows" && !this.state.info?.elevated) {
       void api.runElevated(profile.id).then((ok) => {
         if (!ok) this.showToast(t("error.elevate"));
       });
       return;
     }
+    const prevTab = this.tab;
     const session = this.makeSession(profile, cwd ?? this.currentFolder());
     const tab: Tab = { id: newId("t"), root: L.leaf(session.id), active: session.id, zoomed: null, title: "", icon: profile.icon, color: "" };
-    this.set({ tabs: [...this.state.tabs, tab], activeTab: tab.id, searching: false });
+    this.set({ tabs: [...this.state.tabs, tab], activeTab: tab.id, searching: false, autocomplete: EMPTY_AC });
+    if (prevTab) this.syncTabWebgl(prevTab.id, tab.id);
+    this.focusSoon();
+  }
+
+  openSshTab(host: string): void {
+    const profile = this.profile();
+    if (!profile) return;
+    const sshProfile: Profile = { ...profile, id: `ssh-${host}`, name: `SSH: ${host}`, program: "ssh", args: [host], icon: "server", shellIntegration: false };
+    const session = this.makeSession(sshProfile, this.currentFolder());
+    const tab: Tab = { id: newId("t"), root: L.leaf(session.id), active: session.id, zoomed: null, title: `ssh ${host}`, icon: "server", color: "" };
+    const prevTab = this.tab;
+    this.set({ tabs: [...this.state.tabs, tab], activeTab: tab.id, searching: false, autocomplete: EMPTY_AC });
+    if (prevTab) this.syncTabWebgl(prevTab.id, tab.id);
     this.focusSoon();
   }
 
@@ -376,12 +555,14 @@ export class App {
     const tab = this.state.tabs.find((x) => x.id === tabId);
     const s = tab && this.sessions.get(tab.active);
     if (!tab || !s) return;
+    const prevTab = this.tab;
     const session = this.makeSession(s.profile, s.cwd);
-    const copy: Tab = { ...tab, id: newId("t"), root: L.leaf(session.id), active: session.id, zoomed: null };
+    const copy: Tab = { ...tab, id: newId("t"), root: L.leaf(session.id), active: session.id, zoomed: null, broadcast: false };
     const i = this.state.tabs.indexOf(tab);
     const tabs = [...this.state.tabs];
     tabs.splice(i + 1, 0, copy);
-    this.set({ tabs, activeTab: copy.id });
+    this.set({ tabs, activeTab: copy.id, autocomplete: EMPTY_AC });
+    if (prevTab) this.syncTabWebgl(prevTab.id, copy.id);
     this.focusSoon();
   }
 
@@ -389,9 +570,21 @@ export class App {
     this.set({ tabs: this.state.tabs.map((x) => (x.id === id ? { ...x, ...patch } : x)) });
   }
 
+  private syncTabWebgl(oldTabId: string, newTabId: string): void {
+    if (oldTabId === newTabId) return;
+    const oldTab = this.state.tabs.find((x) => x.id === oldTabId);
+    const newTab = this.state.tabs.find((x) => x.id === newTabId);
+    if (oldTab) for (const pid of L.leaves(oldTab.root)) this.sessions.get(pid)?.setVisible(false);
+    if (newTab) for (const pid of L.leaves(newTab.root)) this.sessions.get(pid)?.setVisible(true);
+  }
+
   selectTab(id: string): void {
     if (!this.state.tabs.some((x) => x.id === id)) return;
-    this.set({ activeTab: id, searching: false });
+    const prevId = this.state.activeTab;
+    this.set({ activeTab: id, searching: false, autocomplete: EMPTY_AC });
+    this.syncTabWebgl(prevId, id);
+    const cwd = this.session?.cwd;
+    if (cwd) this.refreshProjectContext(cwd);
     this.focusSoon();
     this.updateWindowTitle();
   }
@@ -414,21 +607,31 @@ export class App {
     this.patchTab(id, look);
   }
 
-  split(direction: L.Direction): void {
+  split(direction: L.Direction, cwdOverride?: string): Session | undefined {
     const tab = this.tab;
     const current = this.session;
-    if (!tab || !current) return;
-    const session = this.makeSession(current.profile, this.state.settings.newTabsInCurrentFolder ? current.cwd : "");
+    if (!tab || !current) return undefined;
+    const cwd = cwdOverride ?? (this.state.settings.newTabsInCurrentFolder ? current.cwd : "");
+    const session = this.makeSession(current.profile, cwd);
     const root = L.split(tab.root, tab.active, direction, session.id, newId("s"));
     this.patchTab(tab.id, { root, active: session.id, zoomed: null });
     this.focusSoon();
+    return session;
   }
 
   focusPane(id: string): void {
     const tab = this.state.tabs.find((x) => L.contains(x.root, id));
     if (!tab) return;
     if (tab.active !== id || this.state.activeTab !== tab.id) {
-      this.set({ tabs: this.state.tabs.map((x) => (x.id === tab.id ? { ...x, active: id } : x)), activeTab: tab.id });
+      const prevId = this.state.activeTab;
+      this.set({
+        tabs: this.state.tabs.map((x) => (x.id === tab.id ? { ...x, active: id } : x)),
+        activeTab: tab.id,
+        autocomplete: EMPTY_AC,
+      });
+      if (prevId !== tab.id) this.syncTabWebgl(prevId, tab.id);
+      const cwd = this.sessions.get(id)?.cwd;
+      if (cwd) this.refreshProjectContext(cwd);
       this.updateWindowTitle();
     }
   }
@@ -461,7 +664,26 @@ export class App {
     this.focusSoon();
   }
 
-  /** Closes a pane, asking first when a program is running in it. */
+  toggleBroadcast(): void {
+    const tab = this.tab;
+    if (!tab) return;
+    if (L.leaves(tab.root).length < 2 && !tab.broadcast) {
+      this.showToast(t("broadcast.needSplit"));
+      return;
+    }
+    const next = !tab.broadcast;
+    this.patchTab(tab.id, { broadcast: next });
+    this.showToast(next ? t("broadcast.on") : t("broadcast.off"));
+  }
+
+  toggleIncognito(paneId = this.tab?.active): void {
+    const s = paneId ? this.sessions.get(paneId) : undefined;
+    if (!s) return;
+    s.incognito = !s.incognito;
+    this.bump();
+    this.showToast(s.incognito ? t("toast.incognitoOn") : t("toast.incognitoOff"));
+  }
+
   async closePane(id: string, force = false): Promise<void> {
     const session = this.sessions.get(id);
     if (!force && session && !(await this.confirmClose([session]))) return;
@@ -475,7 +697,7 @@ export class App {
       return;
     }
     const active = tab.active === id ? (L.leaves(root)[0] ?? "") : tab.active;
-    this.patchTab(tab.id, { root, active, zoomed: null });
+    this.patchTab(tab.id, { root, active, zoomed: null, broadcast: L.leaves(root).length > 1 ? tab.broadcast : false });
     this.focusSoon();
   }
 
@@ -484,11 +706,47 @@ export class App {
     if (!tab) return;
     const sessions = L.leaves(tab.root).map((p) => this.sessions.get(p)).filter((s): s is Session => !!s);
     if (!(await this.confirmClose(sessions))) return;
+    // Save snapshot for Undo Close Tab.
+    const panes: Record<string, SavedPane> = {};
+    for (const s of sessions) panes[s.id] = { profile: s.profile.id, cwd: s.cwd };
+    this.closedTabs.push({ tab: { ...tab, broadcast: false }, panes });
+    if (this.closedTabs.length > 20) this.closedTabs.shift();
     for (const s of sessions) {
       s.dispose();
       this.sessions.delete(s.id);
     }
     this.removeTab(id);
+  }
+
+  reopenClosedTab(): void {
+    const snap = this.closedTabs.pop();
+    if (!snap) {
+      this.showToast(t("toast.noClosedTab"));
+      return;
+    }
+    const ids = new Map<string, string>();
+    for (const old of L.leaves(snap.tab.root)) {
+      const p = snap.panes[old];
+      const profile = this.profile(p?.profile);
+      if (!profile) continue;
+      ids.set(old, this.makeSession(profile, p?.cwd ?? "").id);
+    }
+    const root = renameLeaves(snap.tab.root, ids, () => newId("s"));
+    if (!root) return;
+    const leaves = L.leaves(root);
+    const restored: Tab = {
+      id: newId("t"),
+      root,
+      active: ids.get(snap.tab.active) ?? leaves[0],
+      zoomed: null,
+      title: snap.tab.title,
+      icon: snap.tab.icon,
+      color: snap.tab.color,
+    };
+    const prevTab = this.tab;
+    this.set({ tabs: [...this.state.tabs, restored], activeTab: restored.id, autocomplete: EMPTY_AC });
+    if (prevTab) this.syncTabWebgl(prevTab.id, restored.id);
+    this.focusSoon();
   }
 
   private removeTab(id: string): void {
@@ -500,7 +758,9 @@ export class App {
       return;
     }
     const activeTab = this.state.activeTab === id ? tabs[Math.min(i, tabs.length - 1)].id : this.state.activeTab;
-    this.set({ tabs, activeTab, searching: false });
+    this.set({ tabs, activeTab, searching: false, autocomplete: EMPTY_AC });
+    const nowActive = tabs.find((x) => x.id === activeTab);
+    if (nowActive) for (const pid of L.leaves(nowActive.root)) this.sessions.get(pid)?.setVisible(true);
     this.focusSoon();
     this.updateWindowTitle();
   }
@@ -513,7 +773,6 @@ export class App {
     return this.confirm({ title: t("confirm.closeTitle"), body: t("confirm.closeBody"), ok: t("confirm.closeOk"), danger: true });
   }
 
-  /** Closes this window, asking first when a program is running in one of its panes. */
   async closeWindow(): Promise<void> {
     const all = [...this.sessions.values()];
     if (!(await this.confirmClose(all))) return;
@@ -521,22 +780,14 @@ export class App {
     await getCurrentWindow().destroy();
   }
 
-  /**
-   * The update's installer is open (ks-utility `install::open`): the app quits so the copy can be
-   * replaced. Windows: at once. macOS ("macos-closes"): after MAC_QUIT_AFTER_MS, while the update
-   * store shows that it now closes, since Finder cannot replace a running app. The session is saved first; running programs are not asked
-   * about, since the update cannot wait for them.
-   */
   afterUpdateOpened(opened: string): void {
     const quit = async () => {
       await this.saveSessionNow();
       await api.quitApp();
     };
-    // The update store already shows openedMacCloses for "macos-closes".
     setTimeout(() => void quit(), opened === "macos-closes" ? MAC_QUIT_AFTER_MS : 1000);
   }
 
-  /** Quits the app: every window, asking first when a program is running in any of them. */
   async quit(): Promise<void> {
     if (this.state.settings.confirmClose && (await api.busyAny().catch(() => false))) {
       const ok = await this.confirm({ title: t("confirm.closeTitle"), body: t("confirm.quitBody"), ok: t("confirm.quitOk"), danger: true });
@@ -546,12 +797,399 @@ export class App {
     await api.quitApp();
   }
 
-  // ----- The system: menus, Dock / jump list, blur, secure input, screen readers -----
+  // ----- Project Folder Tree & File Preview -----
+
+  toggleSidebar(force?: boolean): void {
+    const next = force ?? !this.state.sidebarOpen;
+    this.set({ sidebarOpen: next });
+    if (this.state.settings.sidebarVisible !== next) {
+      this.updateSettings({ sidebarVisible: next });
+    }
+    if (!next) this.focusSoon();
+  }
+
+  setSidebarWidth(width: number): void {
+    const clamped = Math.max(LIMITS.sidebarWidth[0], Math.min(LIMITS.sidebarWidth[1], Math.round(width)));
+    this.set({ sidebarWidth: clamped });
+  }
+
+  pinSidebarRoot(path: string): void {
+    this.set({ sidebarPinnedRoot: path });
+    if (path) this.rememberProject(path);
+  }
+
+  openFolderInSidebar(path: string): void {
+    this.rememberProject(path);
+    this.set({ sidebarOpen: true, sidebarPinnedRoot: path });
+  }
+
+  rememberProject(path: string): void {
+    if (!path) return;
+    const next = [path, ...this.state.recentProjects.filter((p) => p !== path)].slice(0, 12);
+    this.set({ recentProjects: next });
+  }
+
+  focusFileFilter(): void {
+    this.set({ sidebarOpen: true, sidebarFilterFocusRev: this.state.sidebarFilterFocusRev + 1 });
+  }
+
+  openPreview(path: string, line?: number): void {
+    this.set({ preview: { path, line } });
+  }
+
+  closePreview(): void {
+    this.set({ preview: null });
+    this.focusSoon();
+  }
+
+  /** Sends a safe shell-appropriate `cd` command into the active terminal pane. */
+  cdInActiveTerminal(dirPath: string): void {
+    const s = this.session;
+    if (!s) return;
+    const isCmd = this.state.platform === "windows" && s.profile.id === "cmd";
+    const quoted = quotePath(dirPath, this.state.platform);
+    const cmd = isCmd ? `cd /d ${quoted}\r` : `cd ${quoted}\r`;
+    s.typeText(cmd);
+  }
+
+  /** Inserts a quoted file/folder path into the active pane (e.g. drag from Folder Tree). */
+  insertPathInActiveTerminal(filePath: string): void {
+    this.session?.typeText(quotePath(filePath, this.state.platform) + " ");
+  }
+
+  // ----- Workflows, Project Recipes & Workspaces -----
+
+  private refreshProjectContext(cwd: string): void {
+    this.lastRecipeCwd = cwd;
+    if (!this.state.settings.workflowsIncludeProjectRecipes) return;
+    void api
+      .discoverRecipes(cwd)
+      .then((res) => {
+        const projWfs = res.projectWorkflowsJson ? parseWorkflowsFile(res.projectWorkflowsJson, "project") : [];
+        this.set({
+          projectRecipes: res.recipes,
+          projectRecipesRoot: res.root,
+          projectWorkflows: projWfs,
+          projectWorkflowsRoot: res.root,
+        });
+      })
+      .catch(() => {});
+  }
+
+  allWorkflows(): Workflow[] {
+    const out: Workflow[] = [...this.state.userWorkflows];
+    if (this.state.settings.workflowsIncludeProjectRecipes) {
+      out.push(...this.state.projectWorkflows);
+    }
+    if (this.state.settings.workflowsIncludeBuiltins) {
+      const userIds = new Set(out.map((w) => w.id));
+      for (const b of BUILT_IN_WORKFLOWS) {
+        if (!userIds.has(b.id)) out.push(b);
+      }
+    }
+    return out;
+  }
+
+  async runWorkflow(wf: Workflow, values: Record<string, string>, immediateOverride?: boolean): Promise<void> {
+    const s = this.session;
+    if (!s) return;
+    const rawCmd = resolveCommandForPlatform(wf, this.state.platform, s.profile.id);
+    const rendered = renderTemplate(rawCmd, values, wf.params).trim();
+    const shouldRun = immediateOverride ?? wf.runMode === "run";
+
+    // Project workflows require explicit per-repo trust before immediate execution.
+    if (wf.source === "project" && shouldRun && !this.trustedProjectRoots.has(this.state.projectWorkflowsRoot)) {
+      const ok = await this.confirm({
+        title: t("workflow.trustTitle"),
+        body: t("workflow.trustBody", { folder: this.state.projectWorkflowsRoot }),
+        detail: rendered,
+        ok: t("workflow.trustOk"),
+      });
+      if (!ok) return;
+      this.trustedProjectRoots.add(this.state.projectWorkflowsRoot);
+    }
+
+    if (shouldRun && (wf.confirmBeforeRun || isDestructiveCommand(rendered))) {
+      const ok = await this.confirm({
+        title: t("workflow.confirmTitle"),
+        body: t("workflow.confirmBody"),
+        detail: rendered,
+        ok: t("workflow.runNow"),
+        danger: true,
+      });
+      if (!ok) return;
+    }
+
+    if (wf.steps && wf.steps.length > 0 && shouldRun) {
+      for (const step of wf.steps) {
+        const cmd = renderTemplate(step.command, values, wf.params).trim();
+        let target: Session | undefined = this.session;
+        if (step.split === "row") target = this.split("row", step.cwd);
+        else if (step.split === "column") target = this.split("column", step.cwd);
+        else if (step.split === "newTab") {
+          this.newTab(undefined, step.cwd);
+          target = this.session;
+        }
+        if (cmd && target) {
+          setTimeout(() => target?.typeText(cmd + "\r"), step.split && step.split !== "none" ? 350 : 0);
+        }
+      }
+      return;
+    }
+
+    s.typeText(shouldRun ? rendered + "\r" : rendered);
+  }
+
+  saveWorkflow(wf: Workflow): void {
+    const clean: Workflow = { ...wf, source: "user" };
+    const rest = this.state.userWorkflows.filter((x) => x.id !== clean.id);
+    const next = [clean, ...rest];
+    this.set({ userWorkflows: next, editingWorkflow: null, overlay: "none" });
+    void api.writeWorkflows(serializeWorkflows(next)).catch((e) => this.showToast(errorText(e)));
+    this.showToast(t("toast.workflowSaved", { name: clean.name }));
+    this.focusSoon();
+  }
+
+  deleteWorkflow(id: string): void {
+    const next = this.state.userWorkflows.filter((x) => x.id !== id);
+    this.set({ userWorkflows: next });
+    void api.writeWorkflows(serializeWorkflows(next)).catch((e) => this.showToast(errorText(e)));
+  }
+
+  openWorkflowEditor(draft?: Workflow): void {
+    this.set({
+      editingWorkflow: draft ?? {
+        id: newId("wf-"),
+        name: "",
+        description: "",
+        category: "custom",
+        tags: [],
+        command: "",
+        params: [],
+        runMode: "insert",
+        source: "user",
+      },
+      overlay: "workflow-editor",
+    });
+  }
+
+  /** History-to-Workflow: auto-parameterizes a shell command and opens the editor. */
+  saveCommandAsWorkflow(command: string): void {
+    const { template, params } = autoParameterizeCommand(command);
+    const firstWord = command.trim().split(/\s+/)[0] || "Command";
+    this.openWorkflowEditor({
+      id: newId("wf-"),
+      name: `${firstWord}: ${command.trim().slice(0, 32)}`,
+      description: "",
+      category: firstWord === "git" ? "git" : firstWord === "docker" ? "containers" : "custom",
+      tags: [firstWord],
+      command: template,
+      params,
+      runMode: "insert",
+      source: "user",
+    });
+  }
+
+  saveNamedWorkspace(name: string): void {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const ws: SavedWorkspace = {
+      id: newId("ws-"),
+      name: trimmed.slice(0, 60),
+      rootDir: this.state.sidebarPinnedRoot || this.session?.cwd || "",
+      layout: this.layout(),
+      savedAt: Date.now(),
+    };
+    const next = [ws, ...this.state.workspaces.filter((w) => w.name.toLowerCase() !== trimmed.toLowerCase())].slice(0, 30);
+    this.set({ workspaces: next });
+    void api.writeWorkspaces(JSON.stringify(next, null, 2) + "\n").catch((e) => this.showToast(errorText(e)));
+    this.showToast(t("toast.workspaceSaved", { name: ws.name }));
+  }
+
+  loadNamedWorkspace(ws: SavedWorkspace): void {
+    // Cleanly dispose existing tabs & rebuild from the saved workspace snapshot.
+    for (const s of this.sessions.values()) s.dispose();
+    this.sessions.clear();
+    this.byPty.clear();
+    if (!this.restore(ws.layout)) {
+      this.newTab(undefined, ws.rootDir || undefined);
+    }
+    if (ws.rootDir) this.openFolderInSidebar(ws.rootDir);
+    this.showToast(t("toast.workspaceLoaded", { name: ws.name }));
+  }
+
+  deleteNamedWorkspace(id: string): void {
+    const next = this.state.workspaces.filter((w) => w.id !== id);
+    this.set({ workspaces: next });
+    void api.writeWorkspaces(JSON.stringify(next, null, 2) + "\n").catch(() => {});
+  }
+
+  // ----- Intelligent Autocomplete -----
+
+  private onPromptInputChanged(paneId: string, line: string): void {
+    if (paneId !== this.tab?.active) return;
+    const s = this.state.settings;
+    if (!s.autocompleteEnabled || (!s.autocompleteGhost && !s.autocompletePopup)) {
+      if (this.state.autocomplete.line) this.set({ autocomplete: EMPTY_AC });
+      return;
+    }
+    if (!line || line.length > 512) {
+      if (this.state.autocomplete.line || this.state.autocomplete.popupOpen) this.set({ autocomplete: EMPTY_AC });
+      return;
+    }
+    clearTimeout(this.acTimer);
+    const gen = ++this.acGen;
+    this.acTimer = window.setTimeout(() => void this.computeAutocomplete(paneId, line, gen), 18);
+  }
+
+  private async computeAutocomplete(paneId: string, line: string, gen: number): Promise<void> {
+    const session = this.sessions.get(paneId);
+    if (!session || !session.atPrompt || !session.isNormalBuffer() || session.ptyId === null) {
+      this.set({ autocomplete: EMPTY_AC });
+      return;
+    }
+    // Password-prompt safety guard on Unix: skip autocomplete when terminal ECHO is off.
+    if (this.state.platform !== "windows") {
+      const echo = await api.echoEnabled(session.ptyId).catch(() => true);
+      if (gen !== this.acGen) return;
+      if (!echo) {
+        this.set({ autocomplete: EMPTY_AC });
+        return;
+      }
+    }
+    const cwd = session.cwd || this.state.info?.home || "";
+    const ctx = parseCommandContext(line);
+    const { needsPaths, dirsOnly } = pathHintForContext(ctx);
+
+    const [hist, paths, gitRefs] = await Promise.all([
+      api.historyQuery(line, cwd, 12, false).catch((): RankedHistory[] => []),
+      needsPaths && cwd ? api.completePaths(cwd, ctx.currentToken, dirsOnly, 40).catch(() => []) : Promise.resolve([]),
+      ctx.command === "git" && cwd ? this.cachedGitRefs(cwd) : Promise.resolve(null),
+    ]);
+    if (gen !== this.acGen) return;
+
+    const result = buildCompletions({
+      line,
+      history: hist,
+      gitRefs,
+      recipes: this.state.projectRecipes,
+      pathCandidates: paths,
+      pathCommands: this.pathCommandsCache,
+      sshHosts: this.state.sshHosts,
+    });
+    const st = this.state.settings;
+    const atEnd = session.isCursorAtEndOfInput();
+    const showPopup = st.autocompletePopup && result.items.length > 0 && (line.trim().length >= 2 || ctx.afterSpace);
+    this.set({
+      autocomplete: {
+        paneId,
+        line,
+        context: result.context,
+        ghostSuffix: st.autocompleteGhost && atEnd ? result.ghostSuffix : "",
+        ghostFull: st.autocompleteGhost && atEnd ? result.ghostFull : "",
+        items: result.items,
+        selectedIndex: 0,
+        popupOpen: showPopup,
+      },
+    });
+  }
+
+  private async cachedGitRefs(cwd: string): Promise<GitRefs | null> {
+    const cached = this.gitRefsCache.get(cwd);
+    if (cached && Date.now() - cached.at < 8000) return cached.refs;
+    const refs = await api.gitRefs(cwd).catch(() => null);
+    if (refs) this.gitRefsCache.set(cwd, { at: Date.now(), refs });
+    return refs;
+  }
+
+  dismissAutocomplete(): void {
+    this.acGen++;
+    if (this.state.autocomplete.popupOpen || this.state.autocomplete.ghostSuffix) {
+      this.set({ autocomplete: EMPTY_AC });
+    }
+  }
+
+  acceptGhost(nextWordOnly = false): boolean {
+    const ac = this.state.autocomplete;
+    const s = this.sessions.get(ac.paneId);
+    if (!s || !ac.ghostSuffix) return false;
+    let chunk = ac.ghostSuffix;
+    if (nextWordOnly) {
+      const m = /^\s*\S+/.exec(chunk);
+      chunk = m ? m[0] : chunk;
+    }
+    s.typeText(chunk);
+    this.dismissAutocomplete();
+    return true;
+  }
+
+  acceptCompletion(index = this.state.autocomplete.selectedIndex): boolean {
+    const ac = this.state.autocomplete;
+    const s = this.sessions.get(ac.paneId);
+    const item = ac.items[index];
+    if (!s || !item || !ac.context) return false;
+    const delta = ptyDeltaForSuggestion(ac.context, item);
+    if (delta) s.typeText(delta);
+    this.dismissAutocomplete();
+    return true;
+  }
+
+  private handleAutocompleteKey(paneId: string, e: KeyboardEvent): boolean {
+    const ac = this.state.autocomplete;
+    if (ac.paneId !== paneId || this.state.overlay !== "none") return false;
+    const session = this.sessions.get(paneId);
+    if (!session) return false;
+
+    // Right Arrow at end-of-input accepts inline ghost suggestion.
+    if (e.key === "ArrowRight" && !e.metaKey && !e.ctrlKey && !e.shiftKey && ac.ghostSuffix && session.isCursorAtEndOfInput()) {
+      e.preventDefault();
+      return this.acceptGhost(e.altKey);
+    }
+    if (e.key === "Escape" && (ac.popupOpen || ac.ghostSuffix)) {
+      e.preventDefault();
+      this.dismissAutocomplete();
+      return true;
+    }
+    if (ac.popupOpen && ac.items.length > 0) {
+      if (e.key === "ArrowDown" && (e.ctrlKey || e.altKey)) {
+        e.preventDefault();
+        this.set({ autocomplete: { ...ac, selectedIndex: (ac.selectedIndex + 1) % ac.items.length } });
+        return true;
+      }
+      if (e.key === "ArrowUp" && (e.ctrlKey || e.altKey)) {
+        e.preventDefault();
+        this.set({ autocomplete: { ...ac, selectedIndex: (ac.selectedIndex - 1 + ac.items.length) % ac.items.length } });
+        return true;
+      }
+      if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && this.state.settings.autocompleteTabAccepts) {
+        e.preventDefault();
+        return this.acceptCompletion(ac.selectedIndex);
+      }
+    }
+    // Explicit Ctrl+Space triggers/accepts top completion without fighting native Tab.
+    if (e.key === " " && e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      if (ac.popupOpen && ac.items.length > 0) return this.acceptCompletion(ac.selectedIndex);
+      const line = session.getPromptInput();
+      if (line) void this.computeAutocomplete(paneId, line, ++this.acGen);
+      return true;
+    }
+    return false;
+  }
+
+  // ----- Command Composer -----
+
+  toggleComposer(force?: boolean): void {
+    const next = force ?? !this.state.composerOpen;
+    this.set({ composerOpen: next });
+    if (!next) this.focusSoon();
+  }
+
+  // ----- System sync -----
 
   private systemSig = "";
   private screenReader = false;
 
-  /** Hands what the system shows to Rust, when it changed. */
   private async syncSystem(): Promise<void> {
     const s = this.state.settings;
     const platform = this.state.platform;
@@ -576,7 +1214,6 @@ export class App {
     await Promise.all(calls.map((c) => c.catch(() => {})));
   }
 
-  /** Screen reader mode: on, off, or following VoiceOver / Narrator / NVDA. */
   private async refreshScreenReader(): Promise<void> {
     const mode = this.state.settings.screenReaderMode;
     const on = mode === "on" || (mode === "auto" && (await api.screenReaderActive().catch(() => false)));
@@ -585,7 +1222,6 @@ export class App {
     for (const x of this.sessions.values()) x.setScreenReaderMode(on);
   }
 
-  /** "Command finished": a command ran 10 s or more and the window is not in front. */
   private async commandFinished(session: Session, ms: number, code: number): Promise<void> {
     if (!this.state.settings.notifyLongCommands || ms < 10_000 || document.hasFocus()) return;
     try {
@@ -599,7 +1235,7 @@ export class App {
         body: code === 0 ? t("notify.done", { seconds }) : t("notify.failed", { seconds, code }),
       });
     } catch {
-      // Notifications are a convenience; nothing to do if the system refuses.
+      // Notifications are optional.
     }
   }
 
@@ -612,15 +1248,19 @@ export class App {
     this.sessionTimer = window.setTimeout(() => void this.saveSessionNow(), 600);
   }
 
-  /** This window's layout: tabs, panes with their profile and folder, titles and looks. */
   layout(): SavedLayout {
     const panes: Record<string, SavedPane> = {};
     for (const [id, s] of this.sessions) panes[id] = { profile: s.profile.id, cwd: s.cwd };
     return {
-      version: 1,
+      version: 2,
       activeTab: Math.max(0, this.state.tabs.findIndex((x) => x.id === this.state.activeTab)),
       tabs: this.state.tabs.map((x) => ({ root: x.root, active: x.active, title: x.title, icon: x.icon, color: x.color })),
       panes,
+      sidebar: {
+        open: this.state.sidebarOpen,
+        pinnedRoot: this.state.sidebarPinnedRoot,
+        width: this.state.sidebarWidth,
+      },
     };
   }
 
@@ -629,7 +1269,6 @@ export class App {
     await api.saveSession(this.layout()).catch(() => {});
   }
 
-  /** Rebuilds a saved layout with new shells in the saved folders. False when it is unusable. */
   restore(raw: unknown): boolean {
     const saved = parseLayout(raw);
     if (!saved) return false;
@@ -648,13 +1287,17 @@ export class App {
       tabs.push({ id: newId("t"), root, active: ids.get(st.active) ?? leaves[0], zoomed: null, title: st.title, icon: st.icon, color: st.color });
     }
     if (tabs.length === 0) return false;
-    this.set({ tabs, activeTab: tabs[Math.min(saved.activeTab, tabs.length - 1)].id });
+    const patch: Partial<State> = { tabs, activeTab: tabs[Math.min(saved.activeTab, tabs.length - 1)].id };
+    if (saved.sidebar) {
+      patch.sidebarOpen = saved.sidebar.open;
+      patch.sidebarPinnedRoot = saved.sidebar.pinnedRoot;
+      patch.sidebarWidth = saved.sidebar.width;
+    }
+    this.set(patch);
     this.focusSoon();
     return true;
   }
 
-
-  /** The title a tab shows. */
   tabTitle(tab: Tab): string {
     if (tab.title) return tab.title;
     const s = this.sessions.get(tab.active);
@@ -666,24 +1309,27 @@ export class App {
 
   private updateWindowTitle(): void {
     const tab = this.tab;
-    const title = tab ? `${this.tabTitle(tab)} — KS Forge` : "KS Forge";
+    const name = this.state.info?.dev ? "KS Forge DEV" : "KS Forge";
+    const title = tab ? `${this.tabTitle(tab)} — ${name}` : name;
     void getCurrentWindow().setTitle(title).catch(() => {});
   }
 
   focusSoon(): void {
     requestAnimationFrame(() => {
-      if (this.state.overlay === "none" && !this.state.dialog && !this.state.renaming) this.session?.focus();
+      if (this.state.overlay === "none" && !this.state.dialog && !this.state.renaming && !this.state.preview && !this.state.composerOpen) {
+        this.session?.focus();
+      }
     });
   }
 
   // ----- Overlays, dialogs, menus -----
 
-  openOverlay(overlay: Overlay, section?: string): void {
-    this.set({ overlay, menu: null, settingsSection: section ?? this.state.settingsSection });
+  openOverlay(overlay: Overlay, section?: string, paletteMode: PaletteMode = "all"): void {
+    this.set({ overlay, paletteMode, menu: null, settingsSection: section ?? this.state.settingsSection, autocomplete: EMPTY_AC });
   }
 
   closeOverlay(): void {
-    this.set({ overlay: "none" });
+    this.set({ overlay: "none", editingWorkflow: null });
     this.focusSoon();
   }
 
@@ -691,9 +1337,9 @@ export class App {
     this.set({ settingsSection: section });
   }
 
-  setSearching(on: boolean): void {
+  setSearching(on: boolean, allPanes = false): void {
     if (!on) this.session?.clearSearch();
-    this.set({ searching: on });
+    this.set({ searching: on, searchAllPanes: on ? allPanes : false });
     if (!on) this.focusSoon();
   }
 
@@ -741,15 +1387,34 @@ export class App {
         { label: t("common.copy"), run: () => void s.copySelection() },
         { label: t("common.paste"), run: () => void s.pasteFromClipboard() },
         "separator",
-        { label: t("action.splitRight"), run: () => this.split("row") },
-        { label: t("action.splitDown"), run: () => this.split("column") },
+        { label: t("action.splitRight"), run: () => void this.split("row") },
+        { label: t("action.splitDown"), run: () => void this.split("column") },
+        { label: t("action.toggleBroadcast"), run: () => this.toggleBroadcast() },
         "separator",
         { label: t("action.find"), run: () => this.setSearching(true) },
+        { label: t("action.openWorkflows"), run: () => this.openOverlay("palette", undefined, "workflows") },
+        { label: s.incognito ? t("pane.incognitoOff") : t("pane.incognitoOn"), run: () => this.toggleIncognito(id) },
+        { label: t("pane.exportOutput"), run: () => void this.exportActiveOutput(s) },
         { label: t("action.clear"), run: () => s.clear() },
         "separator",
         { label: t("action.closePane"), run: () => void this.closePane(id), danger: true },
       ],
     });
+  }
+
+  async exportActiveOutput(s = this.session): Promise<void> {
+    if (!s) return;
+    const dir = s.cwd || this.state.info?.home || "";
+    if (!dir) return;
+    const sep = dir.includes("\\") ? "\\" : "/";
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const outPath = `${dir.replace(/[\\/]+$/, "")}${sep}ks-forge-output-${stamp}.log`;
+    try {
+      await api.exportTextFile(outPath, s.exportScrollbackText());
+      this.showToast(t("toast.exported", { path: baseName(outPath) }));
+    } catch (e) {
+      this.showToast(errorText(e));
+    }
   }
 
   showToast(text: string): void {
@@ -764,8 +1429,6 @@ export class App {
     if (e.isComposing) return;
     const combo = fromEvent(e);
     if (!combo) return;
-    // Windows conventions: Ctrl+C copies when text is selected (otherwise it reaches the
-    // shell as an interrupt), Ctrl+V pastes. Both are settings.
     const inTerminal = e.target instanceof HTMLElement && !!e.target.closest(".terminal-surface");
     if (this.state.platform === "windows" && inTerminal && this.state.overlay === "none") {
       const s = this.state.settings;
@@ -789,13 +1452,16 @@ export class App {
       this.showMenu(null);
       return;
     }
+    if (e.key === "Escape" && this.state.preview && this.state.overlay === "none") {
+      e.preventDefault();
+      this.closePreview();
+      return;
+    }
     if (!action) return;
-    // In a text field or an overlay, only the shortcuts that open or close things work.
     const el = e.target instanceof HTMLElement ? e.target : null;
     const typing = !!el && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el.isContentEditable) && !el.closest(".terminal-surface");
-    const allowed: ActionId[] = ["palette", "openSettings", "quit"];
+    const allowed: ActionId[] = ["palette", "openWorkflows", "toggleSidebar", "focusFileFilter", "toggleComposer", "openSettings", "quit"];
     if ((overlayOpen || typing) && !allowed.includes(action)) return;
-    // Copy with nothing selected sends the key to the shell (Ctrl+C on Windows when rebound).
     if (action === "copy" && !this.session?.term.hasSelection()) return;
     e.preventDefault();
     e.stopPropagation();
@@ -818,8 +1484,9 @@ export class App {
       case "newWindow": return void api.newWindow(this.currentFolder()).catch((e) => this.showToast(errorText(e)));
       case "closePane": return tab ? this.closePane(tab.active) : undefined;
       case "closeTab": return this.closeTab();
-      case "splitRight": return this.split("row");
-      case "splitDown": return this.split("column");
+      case "reopenClosedTab": return this.reopenClosedTab();
+      case "splitRight": return void this.split("row");
+      case "splitDown": return void this.split("column");
       case "focusLeft": return this.moveFocus("left");
       case "focusRight": return this.moveFocus("right");
       case "focusUp": return this.moveFocus("up");
@@ -830,6 +1497,10 @@ export class App {
       case "resizeDown": return this.resizePane("down");
       case "zoomPane": return this.toggleZoom();
       case "equalizePanes": return tab ? this.patchTab(tab.id, { root: L.equalize(tab.root) }) : undefined;
+      case "toggleBroadcast": return this.toggleBroadcast();
+      case "toggleSidebar": return this.toggleSidebar();
+      case "focusFileFilter": return this.focusFileFilter();
+      case "toggleComposer": return this.toggleComposer();
       case "nextTab":
       case "prevTab": {
         const tabs = this.state.tabs;
@@ -845,8 +1516,16 @@ export class App {
       }
       case "renameTab": return tab ? this.set({ renaming: tab.id }) : undefined;
       case "duplicateTab": return this.duplicateTab();
-      case "palette": return this.state.overlay === "palette" ? this.closeOverlay() : this.openOverlay("palette");
-      case "find": return this.setSearching(true);
+      case "palette":
+        return this.state.overlay === "palette" && this.state.paletteMode === "all"
+          ? this.closeOverlay()
+          : this.openOverlay("palette", undefined, "all");
+      case "openWorkflows":
+        return this.state.overlay === "palette" && this.state.paletteMode === "workflows"
+          ? this.closeOverlay()
+          : this.openOverlay("palette", undefined, "workflows");
+      case "find": return this.setSearching(true, false);
+      case "searchAllPanes": return this.setSearching(true, true);
       case "copy": return s?.copySelection();
       case "paste": return s?.pasteFromClipboard();
       case "selectAll": return s?.term.selectAll();
@@ -855,6 +1534,8 @@ export class App {
       case "scrollToBottom": return s?.term.scrollToBottom();
       case "prevPrompt": return s?.jumpPrompt(-1);
       case "nextPrompt": return s?.jumpPrompt(1);
+      case "prevError": return void (s?.jumpError(-1) || this.showToast(t("toast.noError")));
+      case "nextError": return void (s?.jumpError(1) || this.showToast(t("toast.noError")));
       case "fontBigger":
       case "fontSmaller":
       case "fontReset": {
@@ -881,7 +1562,6 @@ export class App {
     }
   }
 
-  /** Text for a key from the language files, typed loosely for keys built at run time. */
   text(key: TextKey, params?: Record<string, string | number>): string {
     return t(key, params);
   }

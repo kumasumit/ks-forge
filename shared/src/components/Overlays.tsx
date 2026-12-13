@@ -1,39 +1,258 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { app } from "../lib/app.ts";
+import { app, type PaletteMode } from "../lib/app.ts";
 import { useApp } from "../lib/useApp.ts";
+import { api, type GitRefs, type RankedHistory, type SearchHit } from "../lib/tauri.ts";
 import { t, tk } from "../lib/i18n.ts";
 import { ACTIONS, display, effectiveBindings, type ActionId } from "../lib/keys.ts";
-import { fuzzyScore } from "../lib/text.ts";
+import { baseName, fuzzyScore } from "../lib/text.ts";
+import {
+  effectiveParams,
+  renderTemplate,
+  resolveCommandForPlatform,
+  type Workflow,
+  type WorkflowParam,
+} from "../lib/workflows.ts";
 import { Icon } from "./Icon.tsx";
+
+interface PaletteItem {
+  id: string;
+  label: string;
+  sub?: string;
+  badge?: string;
+  hint: string;
+  icon: string;
+  run: () => void;
+  secondaryAction?: { icon: string; title: string; run: () => void };
+}
 
 export function Palette() {
   const s = useApp();
+  const [mode, setMode] = useState<PaletteMode>(s.paletteMode);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
+  const [activeWf, setActiveWf] = useState<Workflow | null>(null);
+  const [wfValues, setWfValues] = useState<Record<string, string>>({});
+  const [wfRefs, setWfRefs] = useState<GitRefs | null>(null);
+  const [historyHits, setHistoryHits] = useState<RankedHistory[]>([]);
+  const [fileHits, setFileHits] = useState<SearchHit[]>([]);
+  const [workspaceName, setWorkspaceName] = useState("");
+  const [savingWorkspace, setSavingWorkspace] = useState(false);
+
   const list = useRef<HTMLDivElement>(null);
   const bindings = effectiveBindings(s.settings.keybindings, s.platform);
+  const activeCwd = app.session?.cwd || s.info?.home || "";
+
+  // Prefix shortcuts in the search box (`!` workflows, `@` history, `#` files).
+  const effectiveMode: PaletteMode = query.startsWith("!")
+    ? "workflows"
+    : query.startsWith("@")
+      ? "history"
+      : query.startsWith("#")
+        ? "files"
+        : mode;
+  const cleanQuery = /^[!@#>]/.test(query) ? query.slice(1).trim() : query.trim();
+
+  // Fetch ranked command history when in History or All mode.
+  useEffect(() => {
+    if (effectiveMode !== "history" && effectiveMode !== "all") return;
+    let alive = true;
+    void api
+      .historyQuery(cleanQuery, activeCwd, effectiveMode === "history" ? 60 : 8, false)
+      .then((res) => {
+        if (alive) setHistoryHits(res);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [effectiveMode, cleanQuery, activeCwd]);
+
+  // Fetch workspace files when in Files mode.
+  useEffect(() => {
+    if (effectiveMode !== "files") return;
+    const root = s.sidebarPinnedRoot || s.projectRecipesRoot || activeCwd;
+    if (!root || !cleanQuery) {
+      setFileHits([]);
+      return;
+    }
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      void api
+        .treeSearchFiles(root, cleanQuery, s.settings.treeShowHidden, s.settings.treeRespectGitignore, 60)
+        .then((res) => {
+          if (alive) setFileHits(res);
+        })
+        .catch(() => {});
+    }, 80);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [effectiveMode, cleanQuery, s.sidebarPinnedRoot, s.projectRecipesRoot, activeCwd, s.settings.treeShowHidden, s.settings.treeRespectGitignore]);
+
+  const openWorkflowRunner = (wf: Workflow) => {
+    const params = effectiveParams(wf, s.platform, app.session?.profile.id);
+    if (params.length === 0) {
+      app.closeOverlay();
+      void app.runWorkflow(wf, {});
+      return;
+    }
+    const init: Record<string, string> = {};
+    for (const p of params) init[p.name] = p.defaultValue ?? "";
+    setWfValues(init);
+    setActiveWf(wf);
+    if (params.some((p) => p.dynamicSource === "gitBranches" || p.dynamicSource === "gitTags" || p.dynamicSource === "changedFiles") && activeCwd) {
+      void api.gitRefs(activeCwd).then(setWfRefs).catch(() => {});
+    }
+  };
 
   const items = useMemo(() => {
-    const all: { id: string; label: string; hint: string; run: () => void }[] = [];
-    for (const a of ACTIONS) {
-      if (/^goToTab[2-8]$/.test(a)) continue;
-      all.push({ id: a, label: tk(`action.${a}`), hint: display(bindings[a as ActionId], s.platform), run: () => void app.run(a) });
+    const all: PaletteItem[] = [];
+
+    if (effectiveMode === "workflows" || effectiveMode === "all") {
+      all.push({
+        id: "wf:create",
+        label: t("workflow.new"),
+        hint: "",
+        icon: "plus",
+        badge: t("workflow.badge"),
+        run: () => app.openWorkflowEditor(),
+      });
+      for (const r of s.projectRecipes) {
+        all.push({
+          id: `recipe:${r.id}`,
+          label: r.name,
+          sub: r.command,
+          badge: r.source,
+          hint: "",
+          icon: "play",
+          run: () => app.session?.typeText(r.command + "\r"),
+        });
+      }
+      for (const wf of app.allWorkflows()) {
+        const badge = wf.source === "project" ? t("workflow.sourceProject") : wf.source === "builtin" ? t("workflow.sourceBuiltin") : t("workflow.sourcePersonal");
+        all.push({
+          id: `wf:${wf.id}`,
+          label: wf.name,
+          sub: wf.description || resolveCommandForPlatform(wf, s.platform, app.session?.profile.id),
+          badge,
+          hint: wf.runMode === "run" ? "↵" : "",
+          icon: "sparkles",
+          run: () => openWorkflowRunner(wf),
+          secondaryAction:
+            wf.source === "user"
+              ? { icon: "pencil", title: t("workflow.edit"), run: () => app.openWorkflowEditor(wf) }
+              : undefined,
+        });
+      }
     }
-    for (const p of s.settings.profiles) {
-      all.push({ id: `profile:${p.id}`, label: t("palette.newTabWith", { name: p.name }), hint: "", run: () => app.newTab(p.id) });
+
+    if (effectiveMode === "history" || (effectiveMode === "all" && cleanQuery.length > 0)) {
+      for (const h of historyHits) {
+        all.push({
+          id: `hist:${h.command}`,
+          label: h.command,
+          sub: h.cwd ? baseName(h.cwd) : undefined,
+          badge: `${h.count}×`,
+          hint: "",
+          icon: "history",
+          run: () => app.session?.typeText(h.command),
+          secondaryAction: {
+            icon: "sparkles",
+            title: t("block.saveWorkflow"),
+            run: () => app.saveCommandAsWorkflow(h.command),
+          },
+        });
+      }
     }
-    for (const th of app.allThemes()) {
-      all.push({ id: `theme:${th.id}`, label: t("palette.theme", { name: th.name }), hint: "", run: () => app.updateSettings({ followSystem: false, theme: th.id }) });
+
+    if (effectiveMode === "files") {
+      for (const f of fileHits) {
+        all.push({
+          id: `file:${f.path}`,
+          label: f.name,
+          sub: f.relPath,
+          badge: f.kind,
+          hint: "",
+          icon: f.kind === "dir" ? "folder" : "file-text",
+          run: () => (f.kind === "dir" ? app.cdInActiveTerminal(f.path) : app.openPreview(f.path)),
+        });
+      }
     }
-    if (!query.trim()) return all.filter((x) => !x.id.startsWith("theme:"));
+
+    if (effectiveMode === "all") {
+      all.push({
+        id: "ws:save",
+        label: t("workspace.saveCurrent"),
+        hint: "",
+        icon: "layers",
+        run: () => setSavingWorkspace(true),
+      });
+      for (const ws of s.workspaces) {
+        all.push({
+          id: `ws:${ws.id}`,
+          label: t("workspace.open", { name: ws.name }),
+          sub: ws.rootDir || undefined,
+          badge: t("workspace.badge"),
+          hint: "",
+          icon: "layers",
+          run: () => app.loadNamedWorkspace(ws),
+        });
+      }
+      for (const a of ACTIONS) {
+        if (/^goToTab[2-8]$/.test(a)) continue;
+        all.push({
+          id: a,
+          label: tk(`action.${a}`),
+          hint: display(bindings[a as ActionId], s.platform),
+          icon: "command",
+          run: () => void app.run(a),
+        });
+      }
+      for (const p of s.settings.profiles) {
+        all.push({
+          id: `profile:${p.id}`,
+          label: t("palette.newTabWith", { name: p.name }),
+          hint: "",
+          icon: p.icon,
+          run: () => app.newTab(p.id),
+        });
+      }
+      for (const host of s.sshHosts) {
+        all.push({
+          id: `ssh:${host}`,
+          label: `SSH: ${host}`,
+          badge: "ssh",
+          hint: "",
+          icon: "server",
+          run: () => app.openSshTab(host),
+        });
+      }
+      for (const th of app.allThemes()) {
+        all.push({
+          id: `theme:${th.id}`,
+          label: t("palette.theme", { name: th.name }),
+          hint: "",
+          icon: "palette",
+          run: () => app.updateSettings({ followSystem: false, theme: th.id }),
+        });
+      }
+    }
+
+    if (!cleanQuery) {
+      return effectiveMode === "all" ? all.filter((x) => !x.id.startsWith("theme:") && !x.id.startsWith("ssh:")) : all;
+    }
     return all
-      .map((x) => ({ x, score: fuzzyScore(query, x.label) }))
+      .map((x) => ({
+        x,
+        score: Math.max(fuzzyScore(cleanQuery, x.label), x.sub ? fuzzyScore(cleanQuery, x.sub) - 1 : -1),
+      }))
       .filter((r) => r.score >= 0)
       .sort((a, b) => b.score - a.score)
       .map((r) => r.x);
-  }, [query, s.settings, s.platform]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [cleanQuery, effectiveMode, s.settings, s.platform, s.projectRecipes, s.userWorkflows, s.projectWorkflows, s.workspaces, s.sshHosts, historyHits, fileHits]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => setIndex(0), [query]);
+  useEffect(() => setIndex(0), [cleanQuery, effectiveMode]);
   useLayoutEffect(() => {
     list.current?.querySelector(".palette-item.selected")?.scrollIntoView({ block: "nearest" });
   }, [index]);
@@ -41,13 +260,170 @@ export function Palette() {
   const choose = (i: number) => {
     const item = items[i];
     if (!item) return;
+    if (item.id === "ws:save" || item.id.startsWith("wf:")) {
+      item.run();
+      return;
+    }
     app.closeOverlay();
     item.run();
   };
 
+  // Inline Save Workspace prompt inside palette.
+  if (savingWorkspace) {
+    return (
+      <div className="scrim" onMouseDown={() => app.closeOverlay()}>
+        <div className="palette" role="dialog" aria-label={t("workspace.saveCurrent")} onMouseDown={(e) => e.stopPropagation()}>
+          <div className="wf-runner">
+            <div className="wf-runner-head">
+              <strong>{t("workspace.saveCurrent")}</strong>
+              <button className="icon-button sm" onClick={() => setSavingWorkspace(false)} aria-label={t("common.back")}>
+                <Icon name="x" size={14} />
+              </button>
+            </div>
+            <input
+              autoFocus
+              className="text full"
+              value={workspaceName}
+              placeholder={t("workspace.namePlaceholder")}
+              onChange={(e) => setWorkspaceName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && workspaceName.trim()) {
+                  app.saveNamedWorkspace(workspaceName);
+                  app.closeOverlay();
+                }
+                if (e.key === "Escape") setSavingWorkspace(false);
+              }}
+            />
+            <div className="dialog-buttons">
+              <button className="button" onClick={() => setSavingWorkspace(false)}>{t("common.cancel")}</button>
+              <button
+                className="button primary"
+                disabled={!workspaceName.trim()}
+                onClick={() => {
+                  app.saveNamedWorkspace(workspaceName);
+                  app.closeOverlay();
+                }}
+              >
+                {t("common.save")}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Inline Parameterized Workflow runner inside the Palette card.
+  if (activeWf) {
+    const params = effectiveParams(activeWf, s.platform, app.session?.profile.id);
+    const tpl = resolveCommandForPlatform(activeWf, s.platform, app.session?.profile.id);
+    const preview = renderTemplate(tpl, wfValues, params);
+    const dynamicOptions = (p: WorkflowParam): string[] => {
+      if (p.options?.length) return p.options;
+      if (p.dynamicSource === "gitBranches") return wfRefs?.branches ?? [];
+      if (p.dynamicSource === "gitTags") return wfRefs?.tags ?? [];
+      if (p.dynamicSource === "changedFiles") return wfRefs?.changedFiles ?? [];
+      return [];
+    };
+    const execute = (immediate?: boolean) => {
+      const wf = activeWf;
+      app.closeOverlay();
+      void app.runWorkflow(wf, wfValues, immediate);
+    };
+
+    return (
+      <div className="scrim" onMouseDown={() => app.closeOverlay()}>
+        <div
+          className="palette"
+          role="dialog"
+          aria-label={activeWf.name}
+          onMouseDown={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setActiveWf(null);
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault();
+              execute(true);
+            }
+          }}
+        >
+          <div className="wf-runner">
+            <div className="wf-runner-head">
+              <div>
+                <strong>{activeWf.name}</strong>
+                {activeWf.description && <div className="hint">{activeWf.description}</div>}
+              </div>
+              <button className="icon-button sm" onClick={() => setActiveWf(null)} aria-label={t("common.back")}>
+                <Icon name="x" size={14} />
+              </button>
+            </div>
+            <pre className="dialog-detail wf-preview">{preview}</pre>
+            <div className="wf-runner-fields">
+              {params.map((p, idx) => {
+                const opts = dynamicOptions(p);
+                const listId = opts.length ? `wf-opt-${p.name}` : undefined;
+                return (
+                  <div key={p.name} className="wf-param-row">
+                    <label htmlFor={`wfp-${p.name}`}>{p.label || p.name}</label>
+                    <input
+                      id={`wfp-${p.name}`}
+                      autoFocus={idx === 0}
+                      className="text mono"
+                      list={listId}
+                      value={wfValues[p.name] ?? ""}
+                      placeholder={p.defaultValue || p.name}
+                      onChange={(e) => setWfValues((v) => ({ ...v, [p.name]: e.target.value }))}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) {
+                          e.preventDefault();
+                          execute();
+                        }
+                      }}
+                    />
+                    {listId && (
+                      <datalist id={listId}>
+                        {opts.map((o) => <option key={o} value={o} />)}
+                      </datalist>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="dialog-buttons">
+              <button className="button" onClick={() => setActiveWf(null)}>{t("common.back")}</button>
+              <button className="button" onClick={() => execute(false)}>{t("workflow.insert")}</button>
+              <button className="button primary" onClick={() => execute(true)}>
+                <Icon name="play" size={12} /> {t("workflow.runNow")}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const tabs: { id: PaletteMode; label: string }[] = [
+    { id: "all", label: t("palette.tabAll") },
+    { id: "workflows", label: t("palette.tabWorkflows") },
+    { id: "history", label: t("palette.tabHistory") },
+    { id: "files", label: t("palette.tabFiles") },
+  ];
+
   return (
     <div className="scrim" onMouseDown={() => app.closeOverlay()}>
       <div className="palette" role="dialog" aria-label={t("action.palette")} onMouseDown={(e) => e.stopPropagation()}>
+        <div className="palette-tabs" role="tablist">
+          {tabs.map((tb) => (
+            <button
+              key={tb.id}
+              role="tab"
+              aria-selected={effectiveMode === tb.id}
+              className={"palette-tab" + (effectiveMode === tb.id ? " active" : "")}
+              onClick={() => setMode(tb.id)}
+            >
+              {tb.label}
+            </button>
+          ))}
+        </div>
         <input
           autoFocus
           className="palette-input"
@@ -56,7 +432,7 @@ export function Palette() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "ArrowDown") setIndex((i) => Math.min(i + 1, items.length - 1));
+            if (e.key === "ArrowDown") setIndex((i) => Math.min(i + 1, Math.max(0, items.length - 1)));
             else if (e.key === "ArrowUp") setIndex((i) => Math.max(i - 1, 0));
             else if (e.key === "Enter") choose(index);
             else if (e.key === "Escape") app.closeOverlay();
@@ -65,7 +441,11 @@ export function Palette() {
           }}
         />
         <div className="palette-list" ref={list} role="listbox">
-          {items.length === 0 && <div className="palette-empty">{t("palette.none")}</div>}
+          {items.length === 0 && (
+            <div className="palette-empty">
+              {effectiveMode === "files" && !cleanQuery ? t("palette.typeFile") : t("palette.none")}
+            </div>
+          )}
           {items.map((item, i) => (
             <div
               key={item.id}
@@ -75,8 +455,30 @@ export function Palette() {
               onMouseMove={() => setIndex(i)}
               onClick={() => choose(i)}
             >
-              <span>{item.label}</span>
-              {item.hint && <kbd>{item.hint}</kbd>}
+              <div className="palette-item-main">
+                <Icon name={item.icon} size={14} className="muted" />
+                <div className="palette-item-text">
+                  <span>{item.label}</span>
+                  {item.sub && <span className="palette-sub mono muted">{item.sub}</span>}
+                </div>
+              </div>
+              <div className="palette-item-right">
+                {item.badge && <span className="badge">{item.badge}</span>}
+                {item.secondaryAction && (
+                  <button
+                    className="icon-button xs"
+                    title={item.secondaryAction.title}
+                    aria-label={item.secondaryAction.title}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      item.secondaryAction!.run();
+                    }}
+                  >
+                    <Icon name={item.secondaryAction.icon} size={12} />
+                  </button>
+                )}
+                {item.hint && <kbd>{item.hint}</kbd>}
+              </div>
             </div>
           ))}
         </div>

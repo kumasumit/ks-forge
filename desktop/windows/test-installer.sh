@@ -4,10 +4,13 @@
 # Runs in Git Bash on the windows-2025 runner. MSYS2_ARG_CONV_EXCL stops Git Bash turning
 # the NSIS switch /S into a path.
 #
-#   desktop/windows/test-installer.sh <setup.exe>
+#   desktop/windows/test-installer.sh <setup.exe> [product name] [registry key]
+#   (the DEV variant: "KS Forge DEV" KSForgeDev)
 set -eu
 SETUP=${1:?installer}
-DIR="$LOCALAPPDATA/KS Forge"
+NAME=${2:-KS Forge}
+KEY=${3:-KSForge}
+DIR="$LOCALAPPDATA/$NAME"
 EXE="$DIR/ks-forge.exe"
 
 echo "installing $SETUP"
@@ -17,7 +20,7 @@ for i in $(seq 1 60); do [ -f "$EXE" ] && break; sleep 1; done
 [ -f "$DIR/uninstall.exe" ] || { echo "::error::no uninstaller"; exit 1; }
 echo "installed: $EXE"
 # File Explorer's "Open in KS Forge" (desktop/windows/hooks.nsh).
-MSYS2_ARG_CONV_EXCL="*" reg query 'HKCU\Software\Classes\Directory\shell\KSForge\command' /ve | grep -q -- '-d' || { echo "::error::Open in KS Forge is not registered"; exit 1; }
+MSYS2_ARG_CONV_EXCL="*" reg query "HKCU\Software\Classes\Directory\shell\\$KEY\command" /ve | grep -q -- '-d' || { echo "::error::Open in $NAME is not registered"; exit 1; }
 echo "explorer menu: registered"
 
 echo "self-test of the installed copy"
@@ -28,5 +31,5 @@ echo "uninstalling"
 MSYS2_ARG_CONV_EXCL="*" "$DIR/uninstall.exe" /S
 for i in $(seq 1 60); do [ ! -f "$EXE" ] && break; sleep 1; done
 [ ! -f "$EXE" ] || { echo "::error::still installed after uninstall"; exit 1; }
-if MSYS2_ARG_CONV_EXCL="*" reg query 'HKCU\Software\Classes\Directory\shell\KSForge' > /dev/null 2>&1; then echo "::error::Open in KS Forge left behind"; exit 1; fi
+if MSYS2_ARG_CONV_EXCL="*" reg query "HKCU\Software\Classes\Directory\shell\\$KEY" > /dev/null 2>&1; then echo "::error::Open in $NAME left behind"; exit 1; fi
 echo "uninstalled"

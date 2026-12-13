@@ -2,14 +2,22 @@
 //! integration, the settings file, the clipboard, links and app updates. Everything the
 //! user sees is in the interface (`shared/src`).
 
+mod complete;
+mod fs_search;
+mod fs_tree;
+mod fs_watch;
+mod git_status;
+mod history;
 mod integration;
 pub mod msg;
 mod pty;
+mod recipes;
 mod session_store;
 mod settings;
 mod shells;
 mod system;
 mod updates;
+mod watched_file;
 mod wins;
 
 // Code for one system lives in its platform folder (KS-Suite specs/platform-folders.md).
@@ -35,10 +43,15 @@ mod platform {
     pub fn self_check() -> String {
         String::new()
     }
+    pub fn reveal_in_file_manager(path: &std::path::Path) -> std::io::Result<()> {
+        let dir = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
+        std::process::Command::new("xdg-open").arg(dir).spawn().map(|_| ())
+    }
 }
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -51,6 +64,13 @@ struct App {
     windows: wins::Windows,
     session: session_store::SessionStore,
     settings: Arc<settings::SettingsFile>,
+    workflows: Arc<watched_file::WatchedFile>,
+    workspaces: Arc<watched_file::WatchedFile>,
+    history: Arc<history::HistoryStore>,
+    tree_watcher: fs_watch::TreeWatcher,
+    search_gen: Arc<AtomicU64>,
+    focused: Arc<AtomicBool>,
+    sidebar_visible: AtomicBool,
     updater: updates::Updater,
     home: PathBuf,
     integration_dir: PathBuf,
@@ -67,10 +87,12 @@ struct AppInfo {
     repo: &'static str,
     /// Windows: this copy was started elevated for an administrator profile.
     elevated: bool,
+    /// The DEV variant (identifier com.ks.forge.dev): installs beside the production app.
+    dev: bool,
 }
 
 #[tauri::command]
-fn app_info(app: State<App>) -> AppInfo {
+fn app_info(handle: AppHandle, app: State<App>) -> AppInfo {
     let platform = if cfg!(target_os = "macos") {
         "macos"
     } else if cfg!(windows) {
@@ -85,7 +107,14 @@ fn app_info(app: State<App>) -> AppInfo {
         settings_path: app.settings.path().to_string_lossy().into_owned(),
         repo: updates::REPO,
         elevated: std::env::args().any(|a| a == "--elevated"),
+        dev: is_dev(&handle),
     }
+}
+
+/// The DEV variant, built with `tauri.dev.conf.json`: its own identifier, so its own settings,
+/// data, single-instance key and installed copy, beside the production app.
+fn is_dev(handle: &AppHandle) -> bool {
+    handle.config().identifier.ends_with(".dev")
 }
 
 #[tauri::command]
@@ -132,6 +161,12 @@ fn pty_busy(app: State<App>, ids: Vec<u32>) -> Vec<u32> {
 #[tauri::command]
 fn pty_busy_any(app: State<App>) -> bool {
     !app.ptys.busy(&app.ptys.ids()).is_empty()
+}
+
+/// Whether PTY echo is on (false during password prompts on Unix).
+#[tauri::command]
+fn pty_echo_enabled(app: State<App>, id: u32) -> bool {
+    app.ptys.echo_enabled(id)
 }
 
 #[tauri::command]
@@ -187,6 +222,207 @@ fn settings_open_file(app: State<App>) -> Result<(), Msg> {
 #[tauri::command]
 fn open_url(url: String) -> Result<(), Msg> {
     system::open_url(&url)
+}
+
+#[tauri::command]
+fn open_path(path: String) -> Result<(), Msg> {
+    system::open_path(std::path::Path::new(&path))
+}
+
+#[tauri::command]
+fn reveal_in_file_manager(path: String) -> Result<(), Msg> {
+    system::reveal_in_file_manager(std::path::Path::new(&path))
+}
+
+// ----- Project Folder Tree, Search, Preview & Git -----
+
+#[tauri::command]
+async fn tree_find_root(cwd: String) -> String {
+    tauri::async_runtime::spawn_blocking(move || fs_tree::find_project_root(&cwd)).await.unwrap_or_default()
+}
+
+#[tauri::command]
+async fn tree_list_dir(path: String, show_hidden: bool, offset: usize, limit: usize) -> Result<fs_tree::DirPage, Msg> {
+    tauri::async_runtime::spawn_blocking(move || fs_tree::list_dir(&path, show_hidden, offset, limit))
+        .await
+        .map_err(|e| msg!("error.treeRead", detail = e))?
+}
+
+#[tauri::command]
+async fn tree_search_files(root: String, query: String, show_hidden: bool, respect_gitignore: bool, limit: usize) -> Vec<fs_search::SearchHit> {
+    tauri::async_runtime::spawn_blocking(move || fs_search::search_files(&root, &query, show_hidden, respect_gitignore, limit))
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+async fn tree_search_stream(
+    app: State<'_, App>,
+    root: String,
+    query: String,
+    show_hidden: bool,
+    respect_gitignore: bool,
+    limit: usize,
+    on_batch: Channel<fs_search::SearchBatch>,
+) -> Result<(), Msg> {
+    let gen_counter = Arc::clone(&app.search_gen);
+    let my_gen = gen_counter.fetch_add(1, Ordering::Relaxed) + 1;
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let opts = fs_search::SearchOptions { root: &root, query: &query, show_hidden, respect_gitignore, limit };
+        fs_search::search_files_stream(&opts, &gen_counter, my_gen, |batch| {
+            let _ = on_batch.send(batch);
+        });
+    })
+    .await;
+    Ok(())
+}
+
+#[tauri::command]
+fn tree_search_cancel(app: State<App>) {
+    app.search_gen.fetch_add(1, Ordering::Relaxed);
+}
+
+#[tauri::command]
+fn tree_watch_set(app: State<App>, root: Option<String>, dirs: Vec<String>) {
+    let visible = root.as_deref().is_some_and(|r| !r.is_empty());
+    app.sidebar_visible.store(visible, Ordering::Relaxed);
+    app.tree_watcher.set_dirs(root, dirs);
+    app.tree_watcher.set_paused(!visible || !app.focused.load(Ordering::Relaxed));
+}
+
+#[tauri::command]
+async fn tree_read_preview(path: String) -> Result<fs_tree::FilePreview, Msg> {
+    tauri::async_runtime::spawn_blocking(move || fs_tree::read_preview(&path))
+        .await
+        .map_err(|e| msg!("error.treeRead", detail = e))?
+}
+
+#[tauri::command]
+fn tree_create_entry(parent: String, name: String, is_dir: bool) -> Result<String, Msg> {
+    fs_tree::create_entry(&parent, &name, is_dir)
+}
+
+#[tauri::command]
+fn tree_rename_entry(path: String, new_name: String) -> Result<String, Msg> {
+    fs_tree::rename_entry(&path, &new_name)
+}
+
+#[tauri::command]
+fn tree_delete_entry(path: String) -> Result<(), Msg> {
+    fs_tree::delete_entry(&path)
+}
+
+#[tauri::command]
+async fn tree_dir_fingerprints(paths: Vec<String>) -> Vec<(String, u64)> {
+    tauri::async_runtime::spawn_blocking(move || fs_tree::dir_fingerprints(&paths)).await.unwrap_or_default()
+}
+
+#[tauri::command]
+async fn paths_exist(base_dir: String, candidates: Vec<String>) -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(move || fs_tree::paths_exist(&base_dir, &candidates)).await.unwrap_or_default()
+}
+
+#[tauri::command]
+async fn git_status(path: String) -> git_status::GitSummary {
+    tauri::async_runtime::spawn_blocking(move || git_status::status(&path)).await.unwrap_or_default()
+}
+
+#[tauri::command]
+async fn git_refs(path: String) -> git_status::GitRefs {
+    tauri::async_runtime::spawn_blocking(move || git_status::refs(&path)).await.unwrap_or_default()
+}
+
+// ----- Workflows, Project Recipes, Workspaces & SSH -----
+
+#[tauri::command]
+fn workflows_read(app: State<App>) -> Option<String> {
+    app.workflows.read()
+}
+
+#[tauri::command]
+fn workflows_write(window: tauri::WebviewWindow, app: State<App>, text: String) -> Result<(), Msg> {
+    app.workflows.write(&text).map_err(|e| msg!("error.settingsWrite", detail = e))?;
+    let from = window.label().to_string();
+    let _ = window.app_handle().emit_filter("workflows-synced", text, |t| match t {
+        tauri::EventTarget::WebviewWindow { label } | tauri::EventTarget::Window { label } | tauri::EventTarget::Webview { label } => label != &from,
+        _ => false,
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn workspaces_read(app: State<App>) -> Option<String> {
+    app.workspaces.read()
+}
+
+#[tauri::command]
+fn workspaces_write(app: State<App>, text: String) -> Result<(), Msg> {
+    app.workspaces.write(&text).map_err(|e| msg!("error.settingsWrite", detail = e))
+}
+
+#[tauri::command]
+async fn recipes_discover(path: String) -> recipes::ProjectRecipesResult {
+    tauri::async_runtime::spawn_blocking(move || recipes::discover(&path))
+        .await
+        .unwrap_or(recipes::ProjectRecipesResult { root: String::new(), recipes: Vec::new(), project_workflows_json: None })
+}
+
+#[tauri::command]
+async fn ssh_hosts(app: State<'_, App>) -> Result<Vec<String>, Msg> {
+    let home = app.home.clone();
+    Ok(tauri::async_runtime::spawn_blocking(move || recipes::ssh_hosts(&home)).await.unwrap_or_default())
+}
+
+// ----- Command History & Autocomplete -----
+
+#[tauri::command]
+fn history_record(app: State<App>, command: String, cwd: String, exit_code: i32, duration_ms: u64, shell: String, max_entries: usize) -> bool {
+    app.history.record(&command, &cwd, exit_code, duration_ms, &shell, max_entries)
+}
+
+#[tauri::command]
+fn history_query(app: State<App>, query: String, cwd: String, limit: usize, only_prefix: bool) -> Vec<history::RankedHistory> {
+    app.history.query(&query, &cwd, limit, only_prefix)
+}
+
+#[tauri::command]
+fn history_recent(app: State<App>, limit: usize) -> Vec<history::HistoryEntry> {
+    app.history.recent(limit)
+}
+
+#[tauri::command]
+fn history_clear(app: State<App>) {
+    app.history.clear();
+}
+
+#[tauri::command]
+async fn history_import_shells(app: State<'_, App>) -> Result<usize, Msg> {
+    let history = Arc::clone(&app.history);
+    let home = app.home.clone();
+    Ok(tauri::async_runtime::spawn_blocking(move || history.import_shell_histories_if_empty(&home)).await.unwrap_or(0))
+}
+
+#[tauri::command]
+async fn complete_paths(app: State<'_, App>, cwd: String, partial: String, dirs_only: bool, limit: usize) -> Result<Vec<complete::PathCandidate>, Msg> {
+    let home = app.home.clone();
+    Ok(tauri::async_runtime::spawn_blocking(move || complete::complete_paths(&cwd, &home, &partial, dirs_only, limit))
+        .await
+        .unwrap_or_default())
+}
+
+#[tauri::command]
+async fn complete_commands() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(|| complete::path_commands().to_vec()).await.unwrap_or_default()
+}
+
+/// Saves exported terminal output to a local text file inside the user's chosen path.
+#[tauri::command]
+fn export_text_file(path: String, content: String) -> Result<(), Msg> {
+    let p = std::path::Path::new(&path);
+    if !p.is_absolute() {
+        return Err(msg!("error.treeWrite", detail = "path must be absolute"));
+    }
+    ks_utility::atomic::write_atomic(p, content.as_bytes()).map_err(|e| msg!("error.treeWrite", detail = e))
 }
 
 #[tauri::command]
@@ -416,18 +652,38 @@ pub fn run() {
                 eprintln!("could not write the shell integration scripts: {e}");
             }
             let version = app.package_info().version.to_string();
-            let settings = Arc::new(settings::SettingsFile::new(&config_dir));
+            let focused = Arc::new(AtomicBool::new(true));
+            let settings = Arc::new(settings::SettingsFile::new(&config_dir, Arc::clone(&focused)));
             let watch_handle = handle.clone();
-            Arc::clone(&settings).watch(move |text| {
+            settings.watch(move |text| {
                 let _ = watch_handle.emit("settings-file-changed", text);
             });
+            let workflows = Arc::new(watched_file::WatchedFile::new(config_dir.join("workflows.json"), Arc::clone(&focused)));
+            let wf_handle = handle.clone();
+            Arc::clone(&workflows).watch("workflows-watch", move |text| {
+                let _ = wf_handle.emit("workflows-file-changed", text);
+            });
+            let workspaces = Arc::new(watched_file::WatchedFile::new(config_dir.join("workspaces.json"), Arc::clone(&focused)));
+            let history = Arc::new(history::HistoryStore::new(&data_dir));
+            let tree_handle = handle.clone();
+            let tree_watcher = fs_watch::TreeWatcher::new(move |ev| {
+                let _ = tree_handle.emit("tree-fs-changed", ev);
+            });
+            tree_watcher.set_paused(true);
             let restore = settings.read().as_deref().map(restore_enabled).unwrap_or(true);
             app.manage(App {
                 ptys: Arc::new(pty::Ptys::default()),
                 windows: wins::Windows::default(),
                 session: session_store::SessionStore::new(&data_dir),
                 settings,
-                updater: updates::Updater::new(version.clone(), &data_dir),
+                workflows,
+                workspaces,
+                history,
+                tree_watcher,
+                search_gen: Arc::new(AtomicU64::new(0)),
+                focused,
+                sidebar_visible: AtomicBool::new(false),
+                updater: updates::Updater::new(version.clone(), &data_dir, is_dev(&handle)),
                 home,
                 integration_dir,
                 version,
@@ -457,12 +713,23 @@ pub fn run() {
             open_first_windows(&handle, restore);
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Destroyed = event {
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Focused(is_focused) => {
+                let app = window.app_handle();
+                let any_focused = *is_focused || app.webview_windows().values().any(|w| w.is_focused().unwrap_or(false));
+                let state = app.state::<App>();
+                state.focused.store(any_focused, Ordering::Relaxed);
+                state.settings.set_focused(any_focused);
+                state.workflows.set_focused(any_focused);
+                let visible = state.sidebar_visible.load(Ordering::Relaxed);
+                state.tree_watcher.set_paused(!any_focused || !visible);
+            }
+            tauri::WindowEvent::Destroyed => {
                 let app = window.app_handle();
                 let last = app.webview_windows().is_empty();
                 app.state::<App>().session.closed(window.label(), last);
             }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
@@ -476,12 +743,43 @@ pub fn run() {
             settings_write,
             settings_open_file,
             open_url,
+            open_path,
+            reveal_in_file_manager,
+            tree_find_root,
+            tree_list_dir,
+            tree_search_files,
+            tree_search_stream,
+            tree_search_cancel,
+            tree_watch_set,
+            tree_read_preview,
+            tree_create_entry,
+            tree_rename_entry,
+            tree_delete_entry,
+            tree_dir_fingerprints,
+            paths_exist,
+            git_status,
+            git_refs,
+            workflows_read,
+            workflows_write,
+            workspaces_read,
+            workspaces_write,
+            recipes_discover,
+            ssh_hosts,
+            history_record,
+            history_query,
+            history_recent,
+            history_clear,
+            history_import_shells,
+            complete_paths,
+            complete_commands,
+            export_text_file,
             clipboard_read,
             clipboard_write,
             update_due,
             update_check,
             update_install,
             pty_busy_any,
+            pty_echo_enabled,
             window_request,
             window_new,
             session_save,

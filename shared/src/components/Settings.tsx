@@ -3,8 +3,9 @@ import { app } from "../lib/app.ts";
 import { useApp } from "../lib/useApp.ts";
 import { t, tk, type TextKey } from "../lib/i18n.ts";
 import { ACTIONS, conflicts, display, effectiveBindings, fromEvent, normalize, defaultBindings, type ActionId } from "../lib/keys.ts";
-import { FONT_WEIGHTS, LIMITS, TAB_ICONS, defaultFont, type CursorStyle, type OptionAsMeta, type Profile, type ScreenReaderMode, type Settings as S } from "../lib/settings.ts";
+import { FONT_WEIGHTS, LIMITS, TAB_ICONS, defaultFont, type CursorStyle, type OptionAsMeta, type Profile, type ScreenReaderMode, type Settings as S, type SidebarSide } from "../lib/settings.ts";
 import { parseTheme, type Theme } from "../lib/themes.ts";
+import { parseWorkflowsFile, serializeWorkflows } from "../lib/workflows.ts";
 import { joinArgs, splitArgs } from "../lib/text.ts";
 import { api } from "../lib/tauri.ts";
 import { formatBytes } from "ks-utility";
@@ -14,6 +15,7 @@ import { useUpdates } from "./Overlays.tsx";
 const SECTIONS: { id: string; icon: string; label: TextKey }[] = [
   { id: "general", icon: "settings", label: "settings.general" },
   { id: "appearance", icon: "palette", label: "settings.appearance" },
+  { id: "productivity", icon: "sparkles", label: "settings.productivity" },
   { id: "profiles", icon: "user", label: "settings.profiles" },
   { id: "keyboard", icon: "keyboard", label: "settings.keyboard" },
   { id: "device", icon: "monitor", label: "settings.device" },
@@ -55,6 +57,7 @@ export function SettingsView() {
           </button>
           {s.settingsSection === "general" && <General />}
           {s.settingsSection === "appearance" && <Appearance />}
+          {s.settingsSection === "productivity" && <Productivity />}
           {s.settingsSection === "profiles" && <Profiles />}
           {s.settingsSection === "keyboard" && <KeyboardSection />}
           {s.settingsSection === "device" && <Device />}
@@ -543,6 +546,7 @@ function Updates() {
     <section>
       <h3>{t("common.appUpdate.section")}</h3>
       <p>{dev ? t("common.appUpdate.dev") : t("common.appUpdate.current", { version: info!.version })}</p>
+      {info?.dev && <p className="hint">{t("update.devBuild")}</p>}
       <Row label={t("common.appUpdate.auto")} hint={t("common.appUpdate.autoHint")}>
         <Switch label={t("common.appUpdate.auto")} checked={s.autoUpdate} onChange={(v) => set({ autoUpdate: v })} />
       </Row>
@@ -570,6 +574,127 @@ function Updates() {
   );
 }
 
+function Productivity() {
+  const { settings: s, userWorkflows } = useApp();
+  const wfFile = useRef<HTMLInputElement>(null);
+
+  const importWorkflows = async (f: File) => {
+    const parsed = parseWorkflowsFile(await f.text(), "user");
+    if (parsed.length === 0) {
+      app.showToast(t("workflow.importBad"));
+      return;
+    }
+    for (const wf of parsed) app.saveWorkflow(wf);
+    app.showToast(t("workflow.imported", { count: parsed.length }));
+  };
+
+  return (
+    <section>
+      <h3>{t("settings.autocomplete")}</h3>
+      <Row label={t("settings.autocompleteEnabled")} hint={t("settings.autocompleteEnabledHint")}>
+        <Switch label={t("settings.autocompleteEnabled")} checked={s.autocompleteEnabled} onChange={(v) => set({ autocompleteEnabled: v })} />
+      </Row>
+      <Row label={t("settings.autocompleteGhost")}>
+        <Switch label={t("settings.autocompleteGhost")} checked={s.autocompleteGhost} onChange={(v) => set({ autocompleteGhost: v })} />
+      </Row>
+      <Row label={t("settings.autocompletePopup")}>
+        <Switch label={t("settings.autocompletePopup")} checked={s.autocompletePopup} onChange={(v) => set({ autocompletePopup: v })} />
+      </Row>
+      <Row label={t("settings.autocompleteTabAccepts")} hint={t("settings.autocompleteTabAcceptsHint")}>
+        <Switch label={t("settings.autocompleteTabAccepts")} checked={s.autocompleteTabAccepts} onChange={(v) => set({ autocompleteTabAccepts: v })} />
+      </Row>
+      <Row label={t("settings.clearHistory")} hint={t("settings.clearHistoryHint")}>
+        <button
+          className="button danger"
+          onClick={() => {
+            void app
+              .confirm({ title: t("settings.clearHistory"), body: t("settings.clearHistoryBody"), ok: t("common.delete"), danger: true })
+              .then((ok) => {
+                if (!ok) return;
+                void api.historyClear().then(() => app.showToast(t("toast.historyCleared")));
+              });
+          }}
+        >
+          <Icon name="trash-2" size={14} /> {t("settings.clearHistory")}
+        </button>
+      </Row>
+
+      <h3>{t("tree.title")}</h3>
+      <Row label={t("settings.sidebarSide")} htmlFor="sidebar-side">
+        <select id="sidebar-side" value={s.sidebarSide} onChange={(e) => set({ sidebarSide: e.target.value as SidebarSide })}>
+          <option value="left">{t("device.option.left")}</option>
+          <option value="right">{t("device.option.right")}</option>
+        </select>
+      </Row>
+      <Row label={t("settings.treeFollowTerminal")} hint={t("settings.treeFollowTerminalHint")}>
+        <Switch label={t("settings.treeFollowTerminal")} checked={s.treeFollowTerminal} onChange={(v) => set({ treeFollowTerminal: v })} />
+      </Row>
+      <Row label={t("settings.treeRespectGitignore")}>
+        <Switch label={t("settings.treeRespectGitignore")} checked={s.treeRespectGitignore} onChange={(v) => set({ treeRespectGitignore: v })} />
+      </Row>
+      <Row label={t("settings.treeShowHidden")}>
+        <Switch label={t("settings.treeShowHidden")} checked={s.treeShowHidden} onChange={(v) => set({ treeShowHidden: v })} />
+      </Row>
+      <Row label={t("settings.treePreviewOnClick")}>
+        <Switch label={t("settings.treePreviewOnClick")} checked={s.treePreviewOnClick} onChange={(v) => set({ treePreviewOnClick: v })} />
+      </Row>
+
+      <h3>{t("settings.blocksAndWorkflows")}</h3>
+      <Row label={t("settings.commandBlocksEnabled")} hint={t("settings.commandBlocksEnabledHint")}>
+        <Switch label={t("settings.commandBlocksEnabled")} checked={s.commandBlocksEnabled} onChange={(v) => set({ commandBlocksEnabled: v })} />
+      </Row>
+      <Row label={t("settings.paneMiniHeaders")}>
+        <Switch label={t("settings.paneMiniHeaders")} checked={s.paneMiniHeaders} onChange={(v) => set({ paneMiniHeaders: v })} />
+      </Row>
+      <Row label={t("settings.workflowsBuiltins")}>
+        <Switch label={t("settings.workflowsBuiltins")} checked={s.workflowsIncludeBuiltins} onChange={(v) => set({ workflowsIncludeBuiltins: v })} />
+      </Row>
+      <Row label={t("settings.workflowsProjectRecipes")} hint={t("settings.workflowsProjectRecipesHint")}>
+        <Switch label={t("settings.workflowsProjectRecipes")} checked={s.workflowsIncludeProjectRecipes} onChange={(v) => set({ workflowsIncludeProjectRecipes: v })} />
+      </Row>
+      <div className="button-row">
+        <button className="button primary" onClick={() => app.openWorkflowEditor()}>
+          <Icon name="plus" size={14} /> {t("workflow.new")}
+        </button>
+        <button className="button" onClick={() => wfFile.current?.click()}>
+          <Icon name="upload" size={14} /> {t("workflow.import")}
+        </button>
+        <button
+          className="button"
+          disabled={userWorkflows.length === 0}
+          onClick={() => {
+            void api.clipboardWrite(serializeWorkflows(userWorkflows));
+            app.showToast(t("workflow.exported"));
+          }}
+        >
+          <Icon name="copy" size={14} /> {t("workflow.export")}
+        </button>
+        <input ref={wfFile} type="file" accept=".json,application/json" hidden onChange={(e) => e.target.files?.[0] && void importWorkflows(e.target.files[0])} />
+      </div>
+      {userWorkflows.length > 0 && (
+        <div className="wf-settings-list">
+          {userWorkflows.map((wf) => (
+            <div key={wf.id} className="wf-settings-row">
+              <div className="wf-settings-text">
+                <strong>{wf.name}</strong>
+                <span className="mono muted">{wf.command}</span>
+              </div>
+              <div className="row-control">
+                <button className="icon-button sm" title={t("workflow.edit")} aria-label={t("workflow.edit")} onClick={() => app.openWorkflowEditor(wf)}>
+                  <Icon name="pencil" size={13} />
+                </button>
+                <button className="icon-button sm" title={t("common.delete")} aria-label={t("common.delete")} onClick={() => app.deleteWorkflow(wf.id)}>
+                  <Icon name="trash-2" size={13} />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function About() {
   const { info } = useApp();
   return (
@@ -578,7 +703,7 @@ function About() {
       <div className="about-head">
         <img src="/icon.png" alt="" width={56} height={56} />
         <div>
-          <strong>KS Forge</strong>
+          <strong>{info?.dev ? "KS Forge DEV" : "KS Forge"}</strong>
           <p className="muted">{info && info.version !== "0.0.0" ? t("about.version", { version: info.version }) : t("common.appUpdate.dev")}</p>
         </div>
       </div>

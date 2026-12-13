@@ -4,6 +4,7 @@ library only: a deep indigo rounded square, a glowing amber prompt chevron and a
 cursor bar. `npm run tauri icon <png>` then makes every size Tauri needs.
 
     python3 scripts/make-icon.py shared/src-tauri/icons/source.png
+    python3 scripts/make-icon.py --dev icon-dev.png   # the DEV build: a "DEV" ribbon across the corner
 """
 import math
 import struct
@@ -43,6 +44,19 @@ def over(dst, src, alpha):
     return tuple((src[i] * a + dst[i] * dst[3] * (1 - a)) / out_a for i in range(3)) + (out_a,)
 
 
+DEV = False
+
+# "DEV" in block strokes, inside a ribbon across the bottom-right corner (DEV builds only).
+DEV_STROKES = [
+    # D
+    (612, 760, 612, 860), (612, 760, 650, 760), (650, 760, 676, 786), (676, 786, 676, 834), (676, 834, 650, 860), (650, 860, 612, 860),
+    # E
+    (706, 760, 706, 860), (706, 760, 762, 760), (706, 810, 750, 810), (706, 860, 762, 860),
+    # V
+    (786, 760, 818, 860), (818, 860, 850, 760),
+]
+
+
 def pixel(x, y):
     px, py = x + 0.5, y + 0.5
     col = (0.0, 0.0, 0.0, 0.0)
@@ -68,6 +82,14 @@ def pixel(x, y):
     db = round_rect_dist(px, py, 585, 640, 760, 728, 20)
     if db < 1:
         col = over(col, (0.92, 0.93, 1.0, 1.0), clamp(0.5 - db))
+    if DEV:
+        # A bright teal band along the bottom, with DEV in white.
+        dr = round_rect_dist(px, py, 560, 735, 900, 885, 26)
+        if dr < 1:
+            col = over(col, (0.10, 0.74, 0.70, 1.0), clamp(0.5 - dr))
+        dt = min(seg_dist(px, py, *st) for st in DEV_STROKES) - 11
+        if dt < 1:
+            col = over(col, (1.0, 1.0, 1.0, 1.0), clamp(0.5 - dt))
     return col
 
 
@@ -92,4 +114,8 @@ def main(out):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "icon.png")
+    args = sys.argv[1:]
+    if args and args[0] == "--dev":
+        DEV = True
+        args = args[1:]
+    main(args[0] if args else "icon.png")

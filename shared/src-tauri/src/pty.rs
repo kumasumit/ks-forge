@@ -19,6 +19,11 @@ use crate::msg;
 use crate::msg::Msg;
 
 const READ_CHUNK: usize = 64 * 1024;
+/// Interactive output below this threshold flushes immediately (0 ms latency).
+const INTERACTIVE_FLUSH_THRESHOLD: usize = 4 * 1024;
+/// Sustained burst output is coalesced up to this size or time window to keep WebView FPS smooth.
+const BURST_MAX_BYTES: usize = 256 * 1024;
+const BURST_WINDOW: std::time::Duration = std::time::Duration::from_millis(4);
 /// How long the last output may take to arrive after the program ended.
 const EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -154,6 +159,31 @@ impl Ptys {
     pub fn busy(&self, ids: &[u32]) -> Vec<u32> {
         ids.iter().copied().filter(|id| self.get(*id).is_some_and(|s| is_busy(&s))).collect()
     }
+
+    /// Whether terminal echo is enabled for `id` (used by autocomplete to avoid showing
+    /// suggestions during password prompts like `sudo` or `ssh` on Unix).
+    pub fn echo_enabled(&self, id: u32) -> bool {
+        self.get(id).is_some_and(|s| is_echo_enabled(&s))
+    }
+}
+
+#[cfg(unix)]
+fn is_echo_enabled(s: &Session) -> bool {
+    let Ok(m) = s.master.lock() else { return true };
+    let Some(fd) = m.as_raw_fd() else { return true };
+    // SAFETY: tcgetattr reads termios into a zero-initialized struct for a valid master fd.
+    unsafe {
+        let mut tio: libc::termios = std::mem::zeroed();
+        if libc::tcgetattr(fd, &mut tio) != 0 {
+            return true;
+        }
+        (tio.c_lflag & libc::ECHO) != 0
+    }
+}
+
+#[cfg(not(unix))]
+fn is_echo_enabled(_: &Session) -> bool {
+    true
 }
 
 #[cfg(unix)]
@@ -176,12 +206,38 @@ fn is_busy(_: &Session) -> bool {
 
 fn read_loop(mut reader: Box<dyn Read + Send>, out: impl Fn(Vec<u8>)) {
     let mut buf = vec![0u8; READ_CHUNK];
+    let mut pending: Vec<u8> = Vec::new();
+    let mut burst_started: Option<std::time::Instant> = None;
     loop {
         match reader.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => out(buf[..n].to_vec()),
+            Ok(0) => {
+                if !pending.is_empty() {
+                    out(std::mem::take(&mut pending));
+                }
+                break;
+            }
+            Ok(n) => {
+                if pending.is_empty() && n < INTERACTIVE_FLUSH_THRESHOLD {
+                    out(buf[..n].to_vec());
+                    continue;
+                }
+                if pending.is_empty() {
+                    burst_started = Some(std::time::Instant::now());
+                }
+                pending.extend_from_slice(&buf[..n]);
+                let elapsed = burst_started.map_or(BURST_WINDOW, |t| t.elapsed());
+                if pending.len() >= BURST_MAX_BYTES || elapsed >= BURST_WINDOW || n < INTERACTIVE_FLUSH_THRESHOLD {
+                    out(std::mem::take(&mut pending));
+                    burst_started = None;
+                }
+            }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(_) => break,
+            Err(_) => {
+                if !pending.is_empty() {
+                    out(std::mem::take(&mut pending));
+                }
+                break;
+            }
         }
     }
 }

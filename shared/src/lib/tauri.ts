@@ -5,6 +5,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { FoundShell } from "./settings.ts";
 import type { Platform } from "./keys.ts";
+import type { GitSummary, TreeEntry } from "./virtualTree.ts";
 
 export interface AppInfo {
   version: string;
@@ -13,6 +14,8 @@ export interface AppInfo {
   settingsPath: string;
   repo: string;
   elevated: boolean;
+  /** The DEV variant, installed beside the production app. */
+  dev: boolean;
 }
 
 /** What a window was opened with (src-tauri/src/wins.rs). */
@@ -30,6 +33,90 @@ export interface SpawnSpec {
   shellIntegration: boolean;
   cols: number;
   rows: number;
+}
+
+export interface DirPage {
+  path: string;
+  entries: TreeEntry[];
+  total: number;
+  hasMore: boolean;
+  nextOffset: number;
+}
+
+export interface SearchHit {
+  path: string;
+  relPath: string;
+  name: string;
+  kind: "dir" | "file";
+  score: number;
+}
+
+export interface SearchBatch {
+  hits: SearchHit[];
+  done: boolean;
+}
+
+export interface TreeChangeEvent {
+  dirs: string[];
+  gitChanged: boolean;
+}
+
+export interface FilePreviewData {
+  path: string;
+  kind: "text" | "image" | "binary";
+  content: string;
+  mime: string;
+  size: number;
+  truncated: boolean;
+  totalLines: number;
+  extension: string;
+  sha256: string;
+}
+
+export interface GitRefs {
+  branches: string[];
+  tags: string[];
+  remotes: string[];
+  changedFiles: string[];
+}
+
+export interface ProjectRecipe {
+  id: string;
+  name: string;
+  command: string;
+  description: string;
+  source: "npm" | "cargo" | "make" | "just" | "python" | "project";
+  cwd: string;
+}
+
+export interface ProjectRecipesResult {
+  root: string;
+  recipes: ProjectRecipe[];
+  projectWorkflowsJson: string | null;
+}
+
+export interface HistoryEntry {
+  command: string;
+  cwd: string;
+  exitCode: number;
+  durationMs: number;
+  timestampMs: number;
+  shell: string;
+}
+
+export interface RankedHistory {
+  command: string;
+  cwd: string;
+  exitCode: number;
+  count: number;
+  lastMs: number;
+  score: number;
+}
+
+export interface PathCandidate {
+  label: string;
+  insert: string;
+  kind: "dir" | "file";
 }
 
 /** What arrived over the output channels, for the self-test's report. */
@@ -71,6 +158,7 @@ export const api = {
   kill: (id: number) => invoke<void>("pty_kill", { id }),
   busy: (ids: number[]) => invoke<number[]>("pty_busy", { ids }),
   busyAny: () => invoke<boolean>("pty_busy_any"),
+  echoEnabled: (id: number) => invoke<boolean>("pty_echo_enabled", { id }),
   windowRequest: () => invoke<WindowRequest>("window_request"),
   newWindow: (cwd?: string, profile?: string) => invoke<string>("window_new", { cwd: cwd || null, profile: profile || null }),
   saveSession: (layout: unknown) => invoke<void>("session_save", { layout }),
@@ -86,11 +174,60 @@ export const api = {
   writeSettings: (text: string) => invoke<void>("settings_write", { text }),
   openSettingsFile: () => invoke<void>("settings_open_file"),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
+  openPath: (path: string) => invoke<void>("open_path", { path }),
+  revealInFileManager: (path: string) => invoke<void>("reveal_in_file_manager", { path }),
   clipboardRead: () => invoke<string>("clipboard_read"),
   clipboardWrite: (text: string) => invoke<void>("clipboard_write", { text }),
   updateDue: () => invoke<boolean>("update_due"),
   updateCheck: () => invoke<unknown>("update_check"),
   updateInstall: () => invoke<string>("update_install"),
+  // Project Folder Tree, Preview & Git
+  treeFindRoot: (cwd: string) => invoke<string>("tree_find_root", { cwd }),
+  treeListDir: (path: string, showHidden: boolean, offset = 0, limit = 500) =>
+    invoke<DirPage>("tree_list_dir", { path, showHidden, offset, limit }),
+  treeSearchFiles: (root: string, query: string, showHidden: boolean, respectGitignore: boolean, limit = 500) =>
+    invoke<SearchHit[]>("tree_search_files", { root, query, showHidden, respectGitignore, limit }),
+  treeSearchStream(
+    root: string,
+    query: string,
+    showHidden: boolean,
+    respectGitignore: boolean,
+    limit: number,
+    onBatch: (batch: SearchBatch) => void,
+  ): Promise<void> {
+    const ch = new Channel<SearchBatch>();
+    ch.onmessage = onBatch;
+    return invoke<void>("tree_search_stream", { root, query, showHidden, respectGitignore, limit, onBatch: ch });
+  },
+  treeSearchCancel: () => invoke<void>("tree_search_cancel"),
+  treeWatchSet: (root: string | null, dirs: string[]) => invoke<void>("tree_watch_set", { root, dirs }),
+  treeReadPreview: (path: string) => invoke<FilePreviewData>("tree_read_preview", { path }),
+  treeCreateEntry: (parent: string, name: string, isDir: boolean) => invoke<string>("tree_create_entry", { parent, name, isDir }),
+  treeRenameEntry: (path: string, newName: string) => invoke<string>("tree_rename_entry", { path, newName }),
+  treeDeleteEntry: (path: string) => invoke<void>("tree_delete_entry", { path }),
+  treeDirFingerprints: (paths: string[]) => invoke<[string, number][]>("tree_dir_fingerprints", { paths }),
+  pathsExist: (baseDir: string, candidates: string[]) => invoke<string[]>("paths_exist", { baseDir, candidates }),
+  gitStatus: (path: string) => invoke<GitSummary>("git_status", { path }),
+  gitRefs: (path: string) => invoke<GitRefs>("git_refs", { path }),
+  // Workflows, Recipes, Workspaces & SSH
+  readWorkflows: () => invoke<string | null>("workflows_read"),
+  writeWorkflows: (text: string) => invoke<void>("workflows_write", { text }),
+  readWorkspaces: () => invoke<string | null>("workspaces_read"),
+  writeWorkspaces: (text: string) => invoke<void>("workspaces_write", { text }),
+  discoverRecipes: (path: string) => invoke<ProjectRecipesResult>("recipes_discover", { path }),
+  sshHosts: () => invoke<string[]>("ssh_hosts"),
+  // Command History & Autocomplete
+  historyRecord: (command: string, cwd: string, exitCode: number, durationMs: number, shell: string, maxEntries: number) =>
+    invoke<boolean>("history_record", { command, cwd, exitCode, durationMs, shell, maxEntries }),
+  historyQuery: (query: string, cwd: string, limit = 30, onlyPrefix = false) =>
+    invoke<RankedHistory[]>("history_query", { query, cwd, limit, onlyPrefix }),
+  historyRecent: (limit = 100) => invoke<HistoryEntry[]>("history_recent", { limit }),
+  historyClear: () => invoke<void>("history_clear"),
+  historyImportShells: () => invoke<number>("history_import_shells"),
+  completePaths: (cwd: string, partial: string, dirsOnly = false, limit = 80) =>
+    invoke<PathCandidate[]>("complete_paths", { cwd, partial, dirsOnly, limit }),
+  completeCommands: () => invoke<string[]>("complete_commands"),
+  exportTextFile: (path: string, content: string) => invoke<void>("export_text_file", { path, content }),
 };
 
 export function onPtyExit(f: (e: { id: number; code: number }) => void): Promise<UnlistenFn> {
@@ -99,6 +236,14 @@ export function onPtyExit(f: (e: { id: number; code: number }) => void): Promise
 
 export function onSettingsFile(f: (text: string) => void): Promise<UnlistenFn> {
   return listen<string>("settings-file-changed", (e) => f(e.payload));
+}
+
+export function onWorkflowsFile(f: (text: string) => void): Promise<UnlistenFn> {
+  return listen<string>("workflows-file-changed", (e) => f(e.payload));
+}
+
+export function onWorkflowsSynced(f: (text: string) => void): Promise<UnlistenFn> {
+  return listen<string>("workflows-synced", (e) => f(e.payload));
 }
 
 /** Menu commands go to the window in front only. */
@@ -114,4 +259,9 @@ export function onOpenRequest(f: (r: WindowRequest) => void): Promise<UnlistenFn
 /** Another window changed the settings. */
 export function onSettingsSynced(f: (text: string) => void): Promise<UnlistenFn> {
   return listen<string>("settings-synced", (e) => f(e.payload));
+}
+
+/** OS filesystem watch event for the Project Folder Tree (debounced 250 ms). */
+export function onTreeFsChanged(f: (ev: TreeChangeEvent) => void): Promise<UnlistenFn> {
+  return listen<TreeChangeEvent>("tree-fs-changed", (e) => f(e.payload));
 }
