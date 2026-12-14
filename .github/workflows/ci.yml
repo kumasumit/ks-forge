@@ -1,4 +1,4 @@
-# CI on every push to dev and main (KS-Suite specs/release-cycle.md): tests, lint, the
+# CI on every push to dev (KS-Suite specs/release-cycle.md): tests, lint, the
 # language check, a build on macOS and Windows, and the app's self-test against the built
 # app (tabs, splits, a real shell, themes, settings). Windows also installs the installer
 # silently, self-tests the installed copy and uninstalls it; the unsigned installer is kept
@@ -8,7 +8,9 @@ name: CI
 
 on:
   push:
-    branches: [dev, main]
+    # Only dev pushes run CI; tags and main fast-forwards were already checked on dev.
+    branches: [dev]
+    paths-ignore: ["specs/**", "**/*.md", "docs/**"]
   workflow_dispatch:
 
 permissions:
@@ -38,13 +40,10 @@ jobs:
           cache: npm
           cache-dependency-path: shared/package-lock.json
       - name: Cargo cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            shared/src-tauri/target
-          key: cargo-${{ matrix.os }}-${{ hashFiles('shared/src-tauri/Cargo.lock', 'rust-toolchain.toml') }}
+          workspaces: shared/src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       - name: Install
         working-directory: shared
         run: npm ci

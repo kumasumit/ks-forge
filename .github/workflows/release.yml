@@ -206,6 +206,8 @@ jobs:
       rehearsal: ${{ needs.version.outputs.rehearsal }}
       production-commit: ${{ inputs.production-commit }}
       ks-utility: ${{ needs.version.outputs.ks-utility }}
+      # Windows is no longer a Beta (hands-on pass recorded in specs/progress.md).
+      beta-platforms: ""
       files: >-
         ${{ needs.version.outputs.platform != 'windows' && format('{0}-macos-arm64.dmg', needs.version.outputs.dev-version && format('ks-forge-dev-{0}', needs.version.outputs.dev-version) || format('ks-forge-v{0}', needs.version.outputs.version)) || '' }}
         ${{ needs.version.outputs.platform != 'mac' && format('{0}-windows-x64-setup.exe', needs.version.outputs.dev-version && format('ks-forge-dev-{0}', needs.version.outputs.dev-version) || format('ks-forge-v{0}', needs.version.outputs.version)) || '' }}

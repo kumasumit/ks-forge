@@ -3,7 +3,6 @@
   "group": "desktop",
   "icon": "terminal",
   "platforms": ["macos", "windows"],
-  "platformStatus": { "windows": "beta" },
   "stack": "Rust · Tauri · TypeScript",
   "tagline": {
     "en": "Fast, private terminal for macOS and Windows, with tabs, split panes, themes and profiles.",
