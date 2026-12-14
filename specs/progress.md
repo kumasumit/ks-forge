@@ -20,7 +20,9 @@ tags: [plan, progress]
   - Extended `session.json` `version: 2` (backwards-compatible with `v1`) to persist and restore normal window frame bounds (`x`, `y`, `width`, `height`), `maximized`, and `fullscreen` flags clamped safely to active monitor work-area geometry (guarding against disconnected monitors and Windows `-32000` minimized coords), alongside sidebar visibility, width, and pinned root.
 - **Verification & Open Items:**
   - All local macOS automated gates passing (`cargo test` 37+1, `cargo clippy`, `npm run build`, `npm test` 48, `npm run test:lang`, `node --test scripts/test/` 8, `suite-check.mjs`), plus macOS `.app` `node scripts/selftest.mjs` (`KS_FORGE_SELFTEST PASS`, `renderer=webgl`, `startup-to-prompt=465ms`, `million-lines=2904ms`, `blocks, diagnostics, v2 bounds and 10+ tab WebGL pooling ok`; fixed `jumpError` bottom-buffer lookup, wrapped-line error scanning, and `Panes.tsx` visible-only WebGL pool acquisition).
-  - Windows native `WM_NCHITTEST` Snap Layouts runtime behavior and live `\\wsl.localhost\...` tree check await the next Windows DEV rehearsal on real Windows 11 hardware (`Sumit-PC`).
+- **Verified DEV device pass (`0.4.0-dev+9be8fba`, run `49203250486`, 2026-12-14 09:03 IST):**
+  - **macOS (`arm64`):** `KS Forge DEV.app` (`ks-forge-dev-0.4.0-dev+9be8fba-macos-arm64.dmg`) passed `node scripts/selftest.mjs` (`KS_FORGE_SELFTEST PASS`, `startup-to-prompt=659ms`, `million-lines=2920ms`, `blocks, diagnostics, v2 bounds and 10+ tab WebGL pooling ok`).
+  - **Windows 11 (`Sumit-PC` via `ssh win-test`):** `ks-forge-dev-0.4.0-dev+9be8fba-windows-x64-setup.exe` passed silent `/S` install, `HKCU:\Software\Classes\Directory\shell\KSForgeDev\command`, Uninstall registry entry `KS Forge DEV (0.4.0)`, interactive Session 1 screenshots in Dark EN (`forge-night`) and Light HI (`forge-day` — `प्रोजेक्ट फ़ाइलें फ़िल्टर करें...`) archived in `ks-suite-private`, and clean `/S` uninstall (`FORGE_DEV_STILL_EXISTS=False`, `KS StreamFlix Server` untouched).
 
 ## v0.3.0 candidate — Phase 0 (Pre-Flight) + Phase 1 (Project Folder Tree & Quick Preview) + Next-Major Foundations (2026-12-13)
 
