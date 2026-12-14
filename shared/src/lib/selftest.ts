@@ -9,6 +9,7 @@ import { api, ipcStats } from "./tauri.ts";
 import { getAllWebviewWindows } from "@tauri-apps/api/webviewWindow";
 import { clampWindowBounds, parseLayout } from "./layoutStore.ts";
 import { extractDiagnosticLinks, resolveDiagnosticPath } from "./diagnostics.ts";
+import { failingBlockCommand } from "./selftestCommands.ts";
 import { webglPool } from "./webglPool.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -188,10 +189,7 @@ export async function runSelfTest(): Promise<void> {
     const sess = app.sessions.get(pane)!;
     app.updateSettings({ commandBlockFoldThreshold: 12 });
     const prevBlocks = sess.blocks.length;
-    const diagCmd =
-      info.platform === "windows"
-        ? `cmd /c "for /L %i in (1,1,15) do @(echo selftest line %i) & echo error: selftest block failure & echo ${info.settingsPath}:2:1 & exit /b 2"\r`
-        : `sh -c 'i=1; while [ $i -le 15 ]; do echo "selftest line $i"; i=$((i+1)); done; echo "error: selftest block failure"; printf "File \\"%s\\", line 2\\n" "'"${info.settingsPath}"'"; exit 2'\r`;
+    const diagCmd = `${failingBlockCommand(info.platform === "windows", info.settingsPath)}\r`;
     await api.write(sess.ptyId!, diagCmd);
     await until("failed folded command block", () => sess.blocks.length > prevBlocks);
     const blk = sess.blocks[sess.blocks.length - 1];
