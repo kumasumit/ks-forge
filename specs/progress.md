@@ -7,6 +7,12 @@ tags: [plan, progress]
 
 # Progress
 
+## AST-055 review fixes: `fg-checks.ps1` DEV-only, recipe names (2026-12-15)
+
+- `scripts/windows/fg-checks.ps1` (`FG-008`) is DEV-only: needs `-Setup` (`ks-forge-dev-*-windows-x64-setup.exe`) or `-Exe` equal to `%LOCALAPPDATA%\KS Forge DEV\ks-forge.exe`, checks ProductName `KS Forge DEV` and the `KSForgeDev` Explorer entry, stops only a process whose exact path is that exe, and no longer copies, deletes or restores production data: it hashes `%APPDATA%\com.ks.forge` and `%LOCALAPPDATA%\com.ks.forge` before and after and FAILs on a change. AST-008 status contract unchanged.
+- `recipes.rs` (`FG-007`): Cargo bin and just names use an ASCII-only check; a leading `@` is refused everywhere.
+- Verified here: `cargo test` (38 + 1 + 2), `cargo clippy -D warnings`, `node --test scripts/test/` (10). Not verified: the PowerShell script was not parsed or run (no PowerShell on this Mac; the Windows laptop slot is not assigned).
+
 ## v0.4.0 candidate — Phase 2–5 Polish: Command Blocks, Snap Layouts, WSL UNC & Full `session.json` v2 Restore (2026-12-13)
 
 - **Command Blocks & Error Jump (`BlockBar.tsx`, `blocks.ts`, `session.ts`, `diagnostics.ts`, `FilePreview.tsx`):**

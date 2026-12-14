@@ -52,12 +52,18 @@ pub fn discover(dir_path: &str) -> ProjectRecipesResult {
     ProjectRecipesResult { root: root_str, recipes, project_workflows_json }
 }
 
+/// ASCII-only identifier for Cargo binary and just recipe names (`FG-007`): no Unicode letters,
+/// leading `-`/`@`, or punctuation beyond `-` and `_`.
+fn is_plain_target_name(name: &str) -> bool {
+    is_safe_script_name(name) && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 /// Allows plain npm script names and safe target identifiers without shell metacharacters,
 /// whitespace, control characters, or leading `-` flags (`FG-006` / `AST-055`).
 fn is_safe_script_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 128
-        && !name.starts_with('-')
+        && !name.starts_with(['-', '@'])
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':' | b'.' | b'/' | b'@'))
 }
 
@@ -123,7 +129,7 @@ fn discover_cargo_toml(root: &Path, root_str: &str, out: &mut Vec<ProjectRecipe>
             && let Some((_, rhs)) = rest.split_once('=')
         {
             let bin = rhs.trim().trim_matches('"').trim_matches('\'');
-            if !bin.is_empty() && bin.chars().all(|c| c.is_alphanumeric() || "-_".contains(c)) {
+            if is_plain_target_name(bin) {
                 out.push(ProjectRecipe {
                     id: format!("cargo:bin:{bin}"),
                     name: format!("cargo run: {bin}"),
@@ -183,7 +189,7 @@ fn discover_justfile(root: &Path, root_str: &str, out: &mut Vec<ProjectRecipe>) 
             continue;
         }
         let name = lhs.split_whitespace().next().unwrap_or("");
-        if name.is_empty() || name.starts_with('_') || !name.chars().all(|c| c.is_alphanumeric() || "-_".contains(c)) {
+        if name.starts_with('_') || !is_plain_target_name(name) {
             continue;
         }
         if !seen.insert(name.to_string()) {
@@ -281,7 +287,7 @@ mod tests {
                 "test:unit":"vitest",
                 "build.prod":"vite build",
                 "ci/check":"npm test",
-                "@scope/task":"echo ok",
+                "@scope/task":"echo bad",
                 "foo; echo pwned":"echo bad",
                 "a && b":"echo bad",
                 "$(id)":"echo bad",
@@ -304,7 +310,7 @@ mod tests {
         let npm_cmds: Vec<_> = res.recipes.iter().filter(|r| r.source == "npm").map(|r| r.command.as_str()).collect();
         assert_eq!(
             npm_cmds,
-            vec!["npm run @scope/task", "npm run build.prod", "npm run ci/check", "npm run dev", "npm run test:unit"]
+            vec!["npm run build.prod", "npm run ci/check", "npm run dev", "npm run test:unit"]
         );
         let make_cmds: Vec<_> = res.recipes.iter().filter(|r| r.source == "make").map(|r| r.command.as_str()).collect();
         assert_eq!(make_cmds, vec!["make lint"]);

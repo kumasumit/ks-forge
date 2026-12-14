@@ -1,3 +1,7 @@
+# 2026-12-15
+
+* **Update**: [Issues](issues.md) `FG-007`, `FG-008`: `fg-checks.ps1` made DEV-only (no production fallback, exact-path stop, production data hashed instead of copied and deleted); recipe names for Cargo bins and just are ASCII-only and a leading `@` is refused ([Progress](progress.md)).
+
 # 2026-12-13
 
 * **Update**: Remaining Phase 2–5 gaps toward `v0.4.0`: added **Copy Command** button, block fold/collapse honoring `commandBlockFoldThreshold` ([Settings file](settings-file.md)), multi-anchor error jump (`prevError` / `nextError`) + `file:line:col` diagnostic links & `FilePreview` line jump, visible-gated WebGL pool acquisition (`Panes.tsx`, `session.ts`), Windows 11 Snap Layouts `WM_NCHITTEST` custom maximize button hit-testing (`desktop/windows/src/platform.rs`), WSL UNC (`\\wsl.localhost\...`) hardening (`fs_tree.rs`, `fs_search.rs`, `git_status.rs`), and full `session.json` v2 window bounds/maximized/fullscreen + monitor-clamped restore (`session_store.rs`, `layoutStore.ts`, `wins.rs`); verified on macOS via `scripts/selftest.mjs`.
