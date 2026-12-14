@@ -11,7 +11,7 @@ mod history;
 mod integration;
 pub mod msg;
 mod pty;
-mod recipes;
+pub mod recipes;
 mod session_store;
 mod settings;
 mod shells;

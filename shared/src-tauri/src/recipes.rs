@@ -52,6 +52,15 @@ pub fn discover(dir_path: &str) -> ProjectRecipesResult {
     ProjectRecipesResult { root: root_str, recipes, project_workflows_json }
 }
 
+/// Allows plain npm script names and safe target identifiers without shell metacharacters,
+/// whitespace, control characters, or leading `-` flags (`FG-006` / `AST-055`).
+fn is_safe_script_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && !name.starts_with('-')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':' | b'.' | b'/' | b'@'))
+}
+
 fn discover_package_json(root: &Path, root_str: &str, out: &mut Vec<ProjectRecipe>) {
     let pkg = root.join("package.json");
     let Ok(text) = fs::read_to_string(&pkg) else { return };
@@ -68,6 +77,9 @@ fn discover_package_json(root: &Path, root_str: &str, out: &mut Vec<ProjectRecip
     };
     for (name, cmd) in scripts.iter().take(60) {
         let Some(body) = cmd.as_str() else { continue };
+        if !is_safe_script_name(name) {
+            continue;
+        }
         let run_cmd = if runner == "yarn" { format!("yarn {name}") } else { format!("{runner} run {name}") };
         out.push(ProjectRecipe {
             id: format!("pkg:{name}"),
@@ -139,7 +151,7 @@ fn discover_makefile(root: &Path, root_str: &str, out: &mut Vec<ProjectRecipe>) 
             continue;
         }
         let target = lhs.trim();
-        if target.is_empty() || target.contains(['$', '%', ' ', '=']) || !seen.insert(target.to_string()) {
+        if !is_safe_script_name(target) || target.contains(['$', '%', ' ', '=']) || !seen.insert(target.to_string()) {
             continue;
         }
         let desc = rhs.split_once("##").map(|(_, c)| c.trim().to_string()).unwrap_or_default();
@@ -254,5 +266,48 @@ mod tests {
     fn parses_ssh_hosts_ignoring_wildcards_and_comments() {
         let cfg = "# comment\nHost prod-api staging\n  User deploy\nHost * !bastion\nHost dev.box # inline\n";
         assert_eq!(parse_ssh_hosts(cfg), vec!["dev.box", "prod-api", "staging"]);
+    }
+
+    // issue: FG-006
+    #[test]
+    fn rejects_crafted_package_json_script_and_makefile_target_names() {
+        let d = std::env::temp_dir().join(format!("ksforge-recipes-safe-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        fs::write(
+            d.join("package.json"),
+            r#"{"scripts":{
+                "dev":"vite",
+                "test:unit":"vitest",
+                "build.prod":"vite build",
+                "ci/check":"npm test",
+                "@scope/task":"echo ok",
+                "foo; echo pwned":"echo bad",
+                "a && b":"echo bad",
+                "$(id)":"echo bad",
+                "`id`":"echo bad",
+                "--flag":"echo bad",
+                "bad space":"echo bad",
+                "a|b":"echo bad",
+                "a\"b":"echo bad",
+                "a'b":"echo bad"
+            }}"#,
+        )
+        .unwrap();
+        fs::write(
+            d.join("Makefile"),
+            "lint: ## Safe target\n\techo lint\nfoo;evil: ## Bad\n\techo bad\n--opt: ## Bad flag\n\techo bad\n",
+        )
+        .unwrap();
+
+        let res = discover(d.to_str().unwrap());
+        let npm_cmds: Vec<_> = res.recipes.iter().filter(|r| r.source == "npm").map(|r| r.command.as_str()).collect();
+        assert_eq!(
+            npm_cmds,
+            vec!["npm run @scope/task", "npm run build.prod", "npm run ci/check", "npm run dev", "npm run test:unit"]
+        );
+        let make_cmds: Vec<_> = res.recipes.iter().filter(|r| r.source == "make").map(|r| r.command.as_str()).collect();
+        assert_eq!(make_cmds, vec!["make lint"]);
+        let _ = fs::remove_dir_all(&d);
     }
 }
