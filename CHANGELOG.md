@@ -2,7 +2,9 @@
 
 All notable changes to KS Forge. Versions follow [SemVer](https://semver.org/); the version comes from the git tag.
 
-## [0.4.0] - 2026-12-14
+## [0.4.1] - 2026-12-14
+
+*(Supersedes unpublished `v0.4.0` to pin `ks-utility v0.28.0`.)*
 
 - **Command Blocks & Error Jump:** added Copy Command action in the block bar, collapsible/foldable command blocks honoring `commandBlockFoldThreshold` (with compact output summary and clean jump across folded blocks), multi-anchor `prevError` / `nextError` navigation directly to diagnostic lines inside failed blocks, and expanded `Cmd+Click` / `Ctrl+Click` `file:line:col` diagnostic link matching (including TypeScript `file(line,col)` and WSL UNC paths) opening Quick Preview scrolled to the exact line.
 - **Windows 11 Snap Layouts & WSL UNC polish:** added native `WM_NCHITTEST` custom maximize-button hit-testing for Windows 11 Snap Layouts (`desktop/windows/src/platform.rs`) and hardened `\\wsl.localhost\...` / `\\wsl$\...` UNC path normalization, directory listing, file preview, root guards, search, and OSC 7 tracking.

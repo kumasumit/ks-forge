@@ -2317,7 +2317,7 @@ dependencies = [
 [[package]]
 name = "ks-utility"
 version = "0.0.0"
-source = "git+https://github.com/kumasumit/ks-utility?tag=v0.27.0#f895c58f1346341f5365db1055cc3142248111cf"
+source = "git+https://github.com/kumasumit/ks-utility?tag=v0.28.0#19f6de185258430abd019af273659e06f0f2bc28"
 
 [[package]]
 name = "lazy_static"
