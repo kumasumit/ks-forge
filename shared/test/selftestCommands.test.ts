@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { failingBlockCommand } from "../src/lib/selftestCommands.ts";
+import { failingBlockCommand, shellCheckCommand, sleeperCommand } from "../src/lib/selftestCommands.ts";
 
 // issue: FG-004
 test("the failing-block command prints every numbered line before it fails", () => {
@@ -18,4 +18,28 @@ test("the failing-block command prints every numbered line before it fails", () 
 // issue: FG-004
 test("the Windows loop is closed before the commands that follow it", () => {
   assert.match(failingBlockCommand(true, "x"), /"\(for \/L %i in \(1,1,15\) do @echo selftest line %i\) & /);
+});
+
+/** Runs `line` in Windows PowerShell 5.1, exactly as typed. */
+function powershell(line: string) {
+  const script = Buffer.from(`${line}; exit $LASTEXITCODE`, "utf16le").toString("base64");
+  return spawnSync("powershell.exe", ["-NoProfile", "-EncodedCommand", script], { encoding: "utf8" });
+}
+
+// issue: FG-005
+test("every Windows line is wrapped so any default shell reads it the same way", () => {
+  for (const line of [shellCheckCommand(true).line, sleeperCommand(true), failingBlockCommand(true, "x")]) {
+    assert.match(line, /^cmd \/c "[^"]*"$/);
+  }
+});
+
+// issue: FG-005
+test("the Windows lines work in Windows PowerShell 5.1", { skip: process.platform !== "win32" }, () => {
+  const check = powershell(shellCheckCommand(true).line);
+  assert.equal(check.status, 0);
+  assert.equal(check.stdout.trim(), shellCheckCommand(true).want);
+  assert.equal(powershell(sleeperCommand(true)).status, 0);
+  const block = powershell(failingBlockCommand(true, "settings.json"));
+  assert.equal(block.status, 2);
+  assert.equal(block.stdout.match(/selftest line \d+/g)?.length, 15);
 });

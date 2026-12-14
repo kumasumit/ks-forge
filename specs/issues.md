@@ -11,6 +11,7 @@ Prefix: `FG` ([Issue tracking](https://github.com/kumasumit/ks-suite/blob/main/s
 
 | ID | Found | Platform | Issue | Status | Fixed in | Test |
 |---|---|---|---|---|---|---|
+| FG-005 | 2026-12-14 08:36 | Windows | Self-test typed cmd syntax (`&`, `> NUL`) into the default shell, so it failed on a laptop with only Windows PowerShell 5.1 | fixed | dev | shared/test/selftestCommands.test.ts |
 | FG-004 | 2026-12-13 20:28 | Windows | Self-test's failing-block command ran its `cmd` loop once, not 15 times, so CI failed (`got 4` block output lines) | fixed | dev | shared/test/selftestCommands.test.ts |
 | FG-003 | 2026-12-13 19:12 | Desktop | Folder tree sidebar overlapped the terminal prompt at medium 601-840 px DPI-scaled widths instead of staying docked | fixed | dev | shared/test/sidebarLayout.test.ts |
 | FG-002 | 2026-12-13 19:12 | Windows | PowerShell 5.1 failed on Get-PSReadLineKeyHandler -Chord Enter during shell startup | fixed | dev | shared/src-tauri/tests/powershell_hook.rs |

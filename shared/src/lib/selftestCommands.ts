@@ -1,4 +1,19 @@
 // The shell lines the self-test types, kept apart from selftest.ts so they can be tested.
+//
+// On Windows the default shell may be Windows PowerShell 5.1, PowerShell 7 or cmd, which read
+// `&` and `>` differently, so every Windows line runs inside `cmd /c "…"` (FG-005).
+
+/** Prints one line, `want`, that the typed command itself never matches. */
+export function shellCheckCommand(windows: boolean): { line: string; want: string } {
+  return windows
+    ? { line: 'cmd /c "echo ksforge-ok"', want: "ksforge-ok" }
+    : { line: "echo ksforge-$((6*7))", want: "ksforge-42" };
+}
+
+/** A program that runs for a few seconds, for the running-program check. */
+export function sleeperCommand(windows: boolean): string {
+  return windows ? 'cmd /c "ping -n 8 127.0.0.1 > NUL"' : "sleep 4";
+}
 
 /**
  * A command that prints `lines` numbered lines, an error line and a diagnostic location, then

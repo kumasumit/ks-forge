@@ -9,7 +9,7 @@ import { api, ipcStats } from "./tauri.ts";
 import { getAllWebviewWindows } from "@tauri-apps/api/webviewWindow";
 import { clampWindowBounds, parseLayout } from "./layoutStore.ts";
 import { extractDiagnosticLinks, resolveDiagnosticPath } from "./diagnostics.ts";
-import { failingBlockCommand } from "./selftestCommands.ts";
+import { failingBlockCommand, shellCheckCommand, sleeperCommand } from "./selftestCommands.ts";
 import { webglPool } from "./webglPool.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -55,10 +55,9 @@ export async function runSelfTest(): Promise<void> {
     const firstPromptMs = await invoke<number>("app_uptime_ms");
     const initialRenderer = app.sessions.get(pane)!.renderer;
     step(`renderer=${initialRenderer}`);
-    const cmd = info.platform === "windows" ? "echo ksforge-%NUMBER_OF_PROCESSORS%x & echo ksforge-ok\r" : "echo ksforge-$((6*7))\r";
-    const want = info.platform === "windows" ? "ksforge-ok" : "ksforge-42";
+    const { line: cmd, want } = shellCheckCommand(info.platform === "windows");
     await sleep(1500);
-    await api.write(app.sessions.get(pane)!.ptyId!, cmd);
+    await api.write(app.sessions.get(pane)!.ptyId!, `${cmd}\r`);
     await until(`output ${want}`, () => screenText(pane).split("\n").some((l) => l.trim() === want));
     step("shell output ok");
     // Shell integration reports the folder (OSC 7) and marks the prompt (OSC 133).
@@ -127,7 +126,7 @@ export async function runSelfTest(): Promise<void> {
 
     // 7. The running-program check (macOS: foreground process group; Windows: the shell's
     //    child processes), used before closing a pane.
-    const sleeper = info.platform === "windows" ? "ping -n 8 127.0.0.1 > NUL\r" : "sleep 4\r";
+    const sleeper = `${sleeperCommand(info.platform === "windows")}\r`;
     const ptyId = app.sessions.get(pane)!.ptyId!;
     await api.write(ptyId, sleeper);
     await until("running program seen", async () => (await api.busy([ptyId])).includes(ptyId), 10000);
