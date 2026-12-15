@@ -20,6 +20,18 @@ test("FG-013 other failures and unprotected places do not claim macOS is blockin
   assert.ok(!looksLikeMacPrivacyBlock(["Operation not permitted"], "ls DocumentsOld", "/Users/me/MyDownloadsX"));
 });
 
+// issue: FG-016
+test("FG-016 system-protected places and media folders do not claim a privacy block; the person's own Library does", () => {
+  const out = ["x: Operation not permitted"];
+  assert.ok(!looksLikeMacPrivacyBlock(out, "ls /System/Library/CoreServices", "/tmp"));
+  assert.ok(!looksLikeMacPrivacyBlock(out, "rm /Library/Foo", "/tmp"));
+  assert.ok(!looksLikeMacPrivacyBlock(out, "ls ~/Movies", "/Users/me"));
+  assert.ok(!looksLikeMacPrivacyBlock(out, "ls", "/Users/me/Pictures"));
+  assert.ok(looksLikeMacPrivacyBlock(out, "ls ~/Library/Mail", "/tmp"));
+  assert.ok(looksLikeMacPrivacyBlock(out, "ls", "/Users/me/Library/Safari"));
+  assert.ok(looksLikeMacPrivacyBlock(out, "ls ~/Library/Mobile\\ Documents", "/tmp"));
+});
+
 // issue: FG-013
 test("FG-013 the Full Disk Access tip shows once: the dismissal is a saved setting", () => {
   assert.equal(defaults("macos").fullDiskAccessTipSeen, false);

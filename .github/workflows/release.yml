@@ -99,10 +99,32 @@ jobs:
           node --test scripts/test/
           (cd shared/src-tauri && cargo test --locked --quiet)
       - run: node scripts/set-version.mjs "$KSF_TAG"
-      # Ad hoc signature (no Apple Developer ID yet: specs/plan.md, 8).
+      # Tauri signs ad hoc (signingIdentity "-"); the next steps seal the app again with the suite's
+      # self-signed certificate (D52, specs/mac-signing.md) so macOS privacy grants survive updates.
       - name: Build the app
         working-directory: shared
         run: npm run tauri build -- --bundles app $KSF_CONFIG
+      - name: The app carries the folder-access strings
+        run: sh scripts/mac/check-bundle.sh "$KSF_APP"
+      # The only steps that see the signing secrets. No pull request ever runs this workflow, and
+      # import-cert.sh refuses a pull request event that has them. Without them (a fork, a DEV
+      # rehearsal) the app is signed ad hoc with a warning; a real release must have them.
+      - name: Import the signing certificate (temporary keychain)
+        id: signing
+        env:
+          KS_MAC_CERT_P12_BASE64: ${{ secrets.KS_MAC_CERT_P12_BASE64 }}
+          KS_MAC_CERT_PASSWORD: ${{ secrets.KS_MAC_CERT_PASSWORD }}
+          KS_MAC_REQUIRE_CERT: ${{ needs.version.outputs.rehearsal != 'true' && github.repository == 'kumasumit/ks-forge' && 'true' || '' }}
+        run: sh scripts/mac/import-cert.sh
+      - name: Sign the app
+        run: sh scripts/mac/sign-app.sh "$KSF_APP" "$KS_MAC_IDENTITY"
+      - name: The designated requirement is the certificate
+        run: |
+          sh scripts/mac/verify-signed.sh "$KSF_APP" "$KS_MAC_IDENTITY"
+          echo "Mac signing: $KS_MAC_MODE" >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove the temporary keychain
+        if: always()
+        run: sh scripts/mac/remove-keychain.sh
       - name: The app has the version and runs (self-test)
         env:
           V: ${{ needs.version.outputs.version }}

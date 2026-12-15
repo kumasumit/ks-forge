@@ -50,8 +50,8 @@ The repository moved from `kumarsumit17/ks-forge` to `kumasumit/ks-forge`. GitHu
 Every icon is KS Forge's own, drawn by `scripts/make-icon.py` and turned into all sizes with `npm run tauri icon` (KS-Suite [App icons](https://github.com/kumasumit/ks-suite/blob/main/specs/conventions.md)): `.icns` for the app, Dock and dmg; `.ico` with 16 to 256 px for the exe, window, taskbar, jump list and, named explicitly, the NSIS installer and uninstaller; PNGs for the window. `scripts/test/icons.test.mjs` checks the files and sizes.
 
 ## Signing
-- Not yet signed by Apple (ad hoc signature, no notarisation) or Microsoft (no Authenticode); the release notes say how to open the files the first time. Real signing needs an Apple Developer ID and a Windows code-signing certificate from the owner.
-- The four `ks-release` secrets are set on the repository (suite rule "signing first", 2026-11-24); this desktop-only app does not use them yet.
+- macOS: signed with the suite's free self-signed certificate (D52, [Mac signing](mac-signing.md)), so privacy grants survive updates; ad hoc when the secrets are absent (forks, DEV rehearsals); a release without them fails. Not notarised: the first open still needs the "unidentified developer" steps. Windows: no Authenticode yet.
+- Secrets `KS_MAC_CERT_P12_BASE64` and `KS_MAC_CERT_PASSWORD` (made by `scripts/mac/make-signing-cert.sh`). The four `ks-release` secrets are set on the repository; this desktop-only app does not use them.
 
 ## DEV, test, approval, production
 

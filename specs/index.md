@@ -20,4 +20,5 @@ okf_version: "0.2"
 
 # Playbooks
 
+* [Mac signing (D52)](mac-signing.md) - How the Mac builds are signed with one free self-signed certificate so privacy grants survive updates, the secrets, and the build A to build B test.
 * [Releasing](release.md) - This app's release files, checks and steps within the suite's release cycle.

@@ -11,6 +11,8 @@ Prefix: `FG` ([Issue tracking](https://github.com/kumasumit/ks-suite/blob/main/s
 
 | ID | Found | Platform | Issue | Status | Fixed in | Test |
 |---|---|---|---|---|---|---|
+| FG-017 | 2026-12-16 00:30 | macOS | Mac builds were signed ad hoc, so every update changed the designated requirement (a cdhash) and macOS dropped the Full Disk Access and folder grants (D52) | manual | feat/d52-mac-signing | scripts/test/mac-signing.test.mjs (`// issue: FG-017`) |
+| FG-016 | 2026-12-16 00:20 | macOS | Review of FG-013: no purpose strings for removable and network volumes, and the privacy bar claimed a block for `/System/Library`, `/Library`, Movies, Music and Pictures, which macOS does not block | fixed | feat/d52-mac-signing | shared/test/privacy.test.ts, scripts/test/mac-folder-access.test.mjs (`// issue: FG-016`) |
 | FG-015 | 2026-12-15 09:10 | Desktop | The autocomplete popup was cut off at the edge of a narrow pane: it was measured before the pane existed (800 px assumed) and kept a 220 px minimum width | fixed | feat/fg-delete-confirm-folder-help | shared/test/completer.test.ts (`// issue: FG-015`) |
 | FG-014 | 2026-12-15 09:05 | Windows | A PowerShell completion row for a name with a space was tagged "in double quotes" although single-quoted, and folders ended with `/` instead of `\` | fixed | feat/fg-delete-confirm-folder-help | shared/test/completer.test.ts (`// issue: FG-014`) |
 | FG-013 | 2026-12-15 08:55 | macOS | A command stopped by macOS privacy protection (`ls ~/Downloads` -> "Operation not permitted") gave no hint what to do, and the app declared no folder purpose strings | fixed | feat/fg-delete-confirm-folder-help | shared/test/privacy.test.ts, scripts/test/mac-folder-access.test.mjs (`// issue: FG-013`) |
