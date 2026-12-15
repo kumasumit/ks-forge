@@ -36,10 +36,11 @@ jobs:
           KS_MAC_CERT_P12_BASE64=$(cat "$D/ks-suite-mac-signing.p12.base64") \
           KS_MAC_CERT_PASSWORD=$(cat "$D/ks-suite-mac-signing.password") \
           sh scripts/mac/import-cert.sh
-          [ "$KS_MAC_MODE" = "cert" ] || { echo "::error::expected cert mode, got '$KS_MAC_MODE'"; exit 1; }
       - name: Sign two different tiny apps and compare
         run: |
           set -eu
+          # Set by the step before through GITHUB_ENV, so it can only be read from here on.
+          [ "$KS_MAC_MODE" = "cert" ] || { echo "::error::expected cert mode, got '$KS_MAC_MODE'"; exit 1; }
           mk() { # name, version, resource text
             A="$RUNNER_TEMP/apps/$1/Tiny.app"
             mkdir -p "$A/Contents/MacOS" "$A/Contents/Resources"
