@@ -440,8 +440,8 @@ function chooseProfiles(platform: string): string[] {
   const ids = app.state.settings.profiles.map((p) => p.id);
   if (platform === "macos") return ["zsh", "bash"].filter((x) => ids.includes(x));
   if (platform === "windows") {
-    const ps = ["pwsh", "powershell"].find((x) => ids.includes(x));
-    return [...(ps ? [ps] : []), ...(ids.includes("cmd") ? ["cmd"] : [])];
+    // Command Prompt has no shell integration (specs/plan-per-platform.md), so none of this is offered there (FG-024).
+    return ["pwsh", "powershell"].filter((x) => ids.includes(x));
   }
   return ids.slice(0, 1);
 }
