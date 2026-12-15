@@ -68,7 +68,7 @@ export function pathHintForContext(ctx: CommandContext): { needsPaths: boolean; 
 
 /** Computes ranked inline ghost text + structured completion popup items. */
 export function buildCompletions(input: CompletionInput): CompletionResult {
-  const ctx = parseCommandContext(input.line);
+  const ctx = parseCommandContext(input.line, input.shell ?? "posix");
   const { needsPaths, dirsOnly } = pathHintForContext(ctx);
   const trimmed = input.line;
   const items: Suggestion[] = [];

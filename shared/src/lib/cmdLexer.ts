@@ -63,7 +63,7 @@ interface RawToken {
 /** Characters a backslash escapes outside quotes (Windows paths such as `C:\Users` are left alone). */
 const ESCAPABLE = /[\s"'()&;|<>$`#!*?[\]{}~]/;
 
-function tokenizeSegment(seg: string): { tokens: RawToken[]; afterSpace: boolean } {
+function tokenizeSegment(seg: string, backslashEscapes: boolean): { tokens: RawToken[]; afterSpace: boolean } {
   const tokens: RawToken[] = [];
   let cur = "";
   let rawLen = 0;
@@ -80,7 +80,7 @@ function tokenizeSegment(seg: string): { tokens: RawToken[]; afterSpace: boolean
     if (quote) {
       rawLen++;
       if (c === quote) quote = null;
-      else if (c === "\\" && quote === '"' && i + 1 < seg.length) {
+      else if (backslashEscapes && c === "\\" && quote === '"' && i + 1 < seg.length) {
         cur += seg[++i];
         rawLen++;
       } else cur += c;
@@ -97,7 +97,7 @@ function tokenizeSegment(seg: string): { tokens: RawToken[]; afterSpace: boolean
         inTok = false;
       }
       afterSpace = true;
-    } else if (c === "\\" && i + 1 < seg.length && ESCAPABLE.test(seg[i + 1])) {
+    } else if (backslashEscapes && c === "\\" && i + 1 < seg.length && ESCAPABLE.test(seg[i + 1])) {
       if (!inTok) rawStart = i;
       cur += seg[++i];
       rawLen += 2;
@@ -114,9 +114,9 @@ function tokenizeSegment(seg: string): { tokens: RawToken[]; afterSpace: boolean
 }
 
 /** Parses `line` (prompt input up to cursor) into a structured `CommandContext`. */
-export function parseCommandContext(line: string): CommandContext {
+export function parseCommandContext(line: string, shell: "posix" | "powershell" | "cmd" = "posix"): CommandContext {
   const segment = lastSegment(line);
-  const { tokens, afterSpace } = tokenizeSegment(segment);
+  const { tokens, afterSpace } = tokenizeSegment(segment, shell === "posix");
 
   // Strip leading `VAR=val` assignments and `sudo` / `env` wrappers.
   let idx = 0;

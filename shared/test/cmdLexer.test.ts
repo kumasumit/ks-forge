@@ -38,3 +38,14 @@ test("FG-009 lexer keeps escaped spaces and open quotes inside one token", () =>
   assert.equal(parseCommandContext("cd KS ").afterSpace, true);
   assert.equal(parseCommandContext("cd C:\\Users\\me").currentToken, "C:\\Users\\me");
 });
+
+// issue: FG-009
+test("FG-009 backslash escapes only in POSIX shells, never in PowerShell or cmd", () => {
+  assert.equal(parseCommandContext("cd KS\\ Pro", "posix").currentToken, "KS Pro");
+  for (const shell of ["powershell", "cmd"] as const) {
+    assert.equal(parseCommandContext("cd dir\\(x86)", shell).currentToken, "dir\\(x86)");
+    assert.equal(parseCommandContext("cd C:\\Program\\ Files (x86)\\", shell).rawToken, "(x86)\\");
+    assert.equal(parseCommandContext('cd "C:\\Program Files (x86)\\', shell).currentToken, "C:\\Program Files (x86)\\");
+  }
+  assert.equal(parseCommandContext("cd dir\\(x86)", "posix").currentToken, "dir(x86)");
+});

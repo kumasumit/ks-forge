@@ -1086,7 +1086,8 @@ export class App {
       }
     }
     const cwd = session.cwd || this.state.info?.home || "";
-    const ctx = parseCommandContext(line);
+    const shellKind = shellKindForProfile(session.profile.id);
+    const ctx = parseCommandContext(line, shellKind);
     const { needsPaths, dirsOnly } = pathHintForContext(ctx);
 
     const [hist, paths, gitRefs] = await Promise.all([
@@ -1104,7 +1105,7 @@ export class App {
       pathCandidates: paths,
       pathCommands: this.pathCommandsCache,
       sshHosts: this.state.sshHosts,
-      shell: shellKindForProfile(session.profile.id),
+      shell: shellKind,
     });
     const st = this.state.settings;
     const atEnd = session.isCursorAtEndOfInput();
