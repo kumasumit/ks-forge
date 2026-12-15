@@ -365,6 +365,7 @@
   "delete.reason.unsafe": "its target cannot be named with certainty.",
   "delete.reason.protected": "it is your home folder, a folder above it, or a top-level folder, which KS Forge will not move to the Trash.",
   "delete.lineChanged": "The command changed, so nothing was done.",
+  "delete.pasteHeld": "Held back: this text contains a delete command and would run it at once. Paste it without the line break at the end, then press Enter.",
   "delete.doneTrash": "{name} moved to the Trash.",
   "delete.doneRecycle": "{name} moved to the Recycle Bin.",
   "settings.confirmTypedDeletes": "Also confirm deletes I type",

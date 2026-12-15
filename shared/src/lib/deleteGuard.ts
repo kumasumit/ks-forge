@@ -15,6 +15,23 @@ export const ECHO_WAIT_MS = 700;
 /** Data that can make a shell run its line: CR, LF (also inside a paste) and Ctrl+O. */
 const RUNS_LINE = /[\r\n\x0f]/;
 
+/** A paste the shell asked to have wrapped: its line breaks do not run anything, the next Enter does. */
+const WRAPPED_PASTE = /^\x1b\[200~[^\x1b]*\x1b\[201~$/;
+
+/**
+ * Input that brings its own delete and the line break that runs it (a paste into a shell without wrapped
+ * pastes, a workflow): the prompt has not shown that text yet, so it is read from the data.
+ */
+function bringsDelete(data: string, c: GuardContext): boolean {
+  const lines = data.split(/[\r\n\x0f]/);
+  lines.pop(); // not run: nothing follows it
+  return lines.some((raw, i) => {
+    const text = raw.replace(/[\x00-\x1f\x7f]/g, "");
+    if (!text.trim()) return false;
+    return [text, ...(i === 0 ? [c.reading + text + c.rest] : [])].some((l) => analyzeDeleteLine(l, c.shell) !== null || commandClass(l, c.shell) === "delete");
+  });
+}
+
 export interface GuardContext {
   /** What the prompt reads right now (`getPromptInput`; "" also when it cannot be read). */
   reading: string;
@@ -37,6 +54,8 @@ export type GuardAction =
   | { kind: "allow" }
   /** Drop it; a review or confirmation is already in front of the person. */
   | { kind: "hold" }
+  /** Drop it and say so: it holds a delete and the line break that would run it. */
+  | { kind: "refuse" }
   /** Drop it; look at the line again when the echo arrives or the time is up (`tick`). */
   | { kind: "wait" }
   /** Drop it and review `line` now. `forced` names why it cannot be read (`unclear`, `echo`). */
@@ -130,8 +149,9 @@ export class DeleteGuard {
       if (commandClass(r, c.shell) === "delete") return { kind: "review", line: r, forced: "unreadable" };
       // Another command was typed in its place: the suggestion is over.
       this.armed = null;
-      return { kind: "allow" };
+      if (bringsDelete(data, c)) return { kind: "refuse" };
     }
+    if (c.typedOn && c.atPrompt && !WRAPPED_PASTE.test(data) && bringsDelete(data, c)) return { kind: "refuse" };
     if (!c.typedOn || !c.atPrompt || !(c.reading + c.rest).trim()) return { kind: "allow" };
     if (!c.atEnd && analyzeDeleteLine(c.reading + c.rest, c.shell)) return { kind: "review", line: c.reading, forced: "unclear" };
     const quick = reviewDeleteLine({ line: c.reading, shell: c.shell, armed: null, typedOn: true, cwd: c.cwd, nested: false, atEnd: c.atEnd });
@@ -145,6 +165,8 @@ export interface GateHost {
   now(): number;
   /** Runs `fn` once after `ms` (a held Enter waits for the echo this long). */
   schedule(ms: number, fn: () => void): void;
+  /** Tells the person that input holding a delete and its line break was held back. */
+  refused(): void;
   /** Starts the review of `line`; it ends with `PaneGate.finishReview`. */
   startReview(line: string, forced: string | null): void;
 }
@@ -184,6 +206,8 @@ export class PaneGate {
         this.reading(this.host.context().reading);
         this.apply(this.guard.tick({ ...this.host.context(), now: this.host.now() }));
       });
+    } else if (act.kind === "refuse") {
+      this.host.refused();
     } else if (act.kind === "review") {
       this.guard.busy = true;
       this.host.startReview(act.line, act.forced ?? null);

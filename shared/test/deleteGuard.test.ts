@@ -11,6 +11,7 @@ const LINE = 'rm -r "KS Project"';
 function pane(opts: { typedOn?: boolean; atPrompt?: boolean } = {}) {
   const pty: string[] = [];
   const reviews: { line: string; forced: string | null }[] = [];
+  const refused: number[] = [];
   const timers: { at: number; fn: () => void }[] = [];
   let reading = "";
   let readable = true;
@@ -20,12 +21,14 @@ function pane(opts: { typedOn?: boolean; atPrompt?: boolean } = {}) {
     context: () => ({ reading, readable, rest, atEnd: rest === "", atPrompt: opts.atPrompt ?? true, cwd: "/w", shell: "posix", typedOn: opts.typedOn ?? false }),
     now: () => now,
     schedule: (ms, fn) => void timers.push({ at: now + ms, fn }),
+    refused: () => void refused.push(now),
     startReview: (line, forced) => void reviews.push({ line, forced }),
   });
   return {
     gate,
     pty,
     reviews,
+    refused,
     /** Any route to the shell: a key, a paste, typed text, broadcast input. */
     write(data: string) {
       if (gate.input(data)) pty.push(data);
@@ -335,4 +338,37 @@ test("FG-012 an edited line with an unread prefix is asked about, and odd names 
   assert.equal(ran(p), false);
   assert.deepEqual(p.reviews, [{ line: "sudo -nu bob rm -r other", forced: "unreadable" }]);
   assert.equal(commandClass("constructor -x y"), "ordinary");
+});
+
+// issue: FG-012
+test("FG-012 input that brings its own delete and line break is refused, not run", () => {
+  const cases: [string, string][] = [
+    ["", "rm -rf ~/Desktop\n"],
+    ["", "rm -rf ~/Desktop\r"],
+    ["", "\x15rm -r build\r"],
+    ["", "ls\ncd x && rm -r build\n"],
+    ["ls", " ; rm -rf foo\n"],
+    ["r", "m -r build\r"],
+  ];
+  for (const [reading, data] of cases) {
+    const p = pane({ typedOn: true });
+    p.show(reading);
+    p.write(data);
+    assert.equal(ran(p), false, data);
+    assert.equal(p.refused.length, 1, data);
+  }
+  // A suggestion replaced by another command, then a pasted delete: refused even with the switch off.
+  const armed = armedPane();
+  armed.show(LINE);
+  armed.show("echo ok");
+  armed.write(" ; rm -rf foo\n");
+  assert.equal(ran(armed), false);
+  assert.equal(armed.refused.length, 1);
+  // Nothing to refuse: other commands, a wrapped paste (the next Enter asks), an unfinished last line, the switch off.
+  for (const [on, data] of [[true, "ls\ngit rm x\n"], [true, "\x1b[200~rm -r a\nls\x1b[201~"], [true, "ls\nrm -r a"], [false, "rm -r build\n"]] as const) {
+    const p = pane({ typedOn: on });
+    p.write(data);
+    assert.deepEqual(p.pty, [data], data);
+    assert.equal(p.refused.length, 0, data);
+  }
 });

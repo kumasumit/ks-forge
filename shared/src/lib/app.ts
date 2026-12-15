@@ -1377,6 +1377,7 @@ export class App {
         },
         now: () => Date.now(),
         schedule: (ms, fn) => void window.setTimeout(fn, ms),
+        refused: () => this.showToast(t("delete.pasteHeld")),
         startReview: (line, forced) => {
           const session = this.sessions.get(paneId);
           if (session) void this.reviewDelete(paneId, session, line, forced);
