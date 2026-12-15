@@ -1,5 +1,6 @@
 # 2026-12-16
 
+* **Update**: [Mac signing (D52)](mac-signing.md): trust on CI by `sudo -n` with a time limit and removed again, `set-key-partition-list` checked; new manual workflow `mac-signing-check.yml`.
 * **Add**: [Mac signing (D52)](mac-signing.md); `scripts/mac/` (certificate import, signing, check, maker) and the signing steps of `release.yml`; [Issues](issues.md) `FG-016` (purpose strings for removable and network volumes, privacy bar no longer claims a block for system Library, Movies, Music, Pictures) and `FG-017` (Mac builds signed ad hoc, privacy grants lost on update).
 * **Update**: [Releasing](release.md) Signing section.
 

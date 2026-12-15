@@ -27,10 +27,20 @@ function stubs(extra = {}) {
   script("security", `echo "security $*" >> "${log}"
 case "$1" in
   list-keychains) if [ "$2" = "-d" ] && [ "$#" -eq 3 ]; then echo '    "/Users/x/Library/Keychains/login.keychain-db"'; fi ;;
-  find-identity) case "$*" in *" -v "*) echo "     0 valid identities found" ;; *) echo '  1) ${HASH} "KS Suite Mac Signing" (CSSMERR_TP_NOT_TRUSTED)'; echo "     1 identities found" ;; esac ;;
+  find-identity) case "$*" in
+    *" -v "*) if [ -f "${dir}/trusted" ]; then echo '  1) ${HASH} "KS Suite Mac Signing"'; echo "     1 valid identities found"; else echo "     0 valid identities found"; fi ;;
+    *) echo '  1) ${HASH} "KS Suite Mac Signing" (CSSMERR_TP_NOT_TRUSTED)'; echo "     1 identities found" ;; esac ;;
+  add-trusted-cert) touch "${dir}/trusted" ;;
+  remove-trusted-cert|delete-certificate) rm -f "${dir}/trusted" ;;
+  set-key-partition-list) [ -n "$STUB_PARTITION_FAIL" ] && exit 1 ;;
   find-certificate) echo "-----BEGIN CERTIFICATE-----" ;;
 esac
 exit 0`);
+  script("sudo", `echo "sudo $*" >> "${log}"
+[ -n "$STUB_SUDO_FAIL" ] && exit 1
+[ -n "$STUB_SUDO_HANG" ] && exec sleep 20
+[ "$1" = "-n" ] && shift
+exec "$@"`);
   script("codesign", extra.codesign ?? `echo "codesign $*" >> "${log}"
 prev=""
 for a in "$@"; do
@@ -53,7 +63,7 @@ function importEnv(s, vars) {
     tmp,
     out,
     genv,
-    env: { ...s.env, RUNNER_TEMP: tmp, GITHUB_OUTPUT: out, GITHUB_ENV: genv, KS_MAC_CERT_P12_BASE64: "", KS_MAC_CERT_PASSWORD: "", KS_MAC_REQUIRE_CERT: "", GITHUB_EVENT_NAME: "workflow_dispatch", ...vars },
+    env: { ...s.env, RUNNER_TEMP: tmp, GITHUB_OUTPUT: out, GITHUB_ENV: genv, KS_MAC_CERT_P12_BASE64: "", KS_MAC_CERT_PASSWORD: "", KS_MAC_REQUIRE_CERT: "", GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_ACTIONS: "", CI: "", STUB_SUDO_FAIL: "", STUB_SUDO_HANG: "", STUB_PARTITION_FAIL: "", ...vars },
   };
 }
 
@@ -93,9 +103,54 @@ test("a pull request run never imports, and secrets in one are an error", { skip
   assert.equal(calls(s), "");
 });
 
+const TRUST = "sudo -n security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain";
+
+test("on CI the trust is set with sudo -n in the system keychain, and clean-up takes it away", { skip: !onMac }, () => {
+  const s = stubs();
+  const e = importEnv(s, { GITHUB_ACTIONS: "true", KS_MAC_CERT_P12_BASE64: FAKE_P12, KS_MAC_CERT_PASSWORD: FAKE_PW });
+  const r = run("sh", [mac("import-cert.sh")], e.env);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(calls(s).includes(TRUST), calls(s));
+  const adds = calls(s).split("\n").filter((l) => l.startsWith("security add-trusted-cert"));
+  assert.ok(adds.length === 1 && adds[0].includes(" -d "), "only the admin form, run by sudo; never the user-trust form that opens a window");
+  const kc = readFileSync(e.genv, "utf8").match(/^KS_MAC_KEYCHAIN=(.+)$/m)[1];
+  assert.equal(run("sh", [mac("remove-keychain.sh")], { ...e.env, KS_MAC_KEYCHAIN: kc }).status, 0);
+  assert.match(calls(s), /sudo -n security remove-trusted-cert -d /);
+  assert.match(calls(s), /sudo -n security delete-certificate -Z 0123456789ABCDEF0123456789ABCDEF01234567 \/Library\/Keychains\/System.keychain/);
+  assert.ok(!existsSync(join(s.dir, "trusted")), "trust is gone");
+});
+
+test("on CI a failing or hanging sudo is a clear error, never 'signing anyway'", { skip: !onMac }, () => {
+  for (const vars of [{ STUB_SUDO_FAIL: "1" }, { STUB_SUDO_HANG: "1", KS_MAC_TRUST_TIMEOUT: "1" }]) {
+    const s = stubs();
+    const e = importEnv(s, { GITHUB_ACTIONS: "true", KS_MAC_CERT_P12_BASE64: FAKE_P12, KS_MAC_CERT_PASSWORD: FAKE_PW, ...vars });
+    const t0 = Date.now();
+    const r = run("sh", [mac("import-cert.sh")], e.env);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, /::error[^\n]*could not be marked trusted/);
+    assert.ok(!/anyway/.test(r.stdout + r.stderr));
+    assert.ok(Date.now() - t0 < 10000, "bounded");
+  }
+});
+
+test("outside CI nothing is trusted (that would open a window): an untrusted identity is a clear error", { skip: !onMac }, () => {
+  const s = stubs();
+  const r = run("sh", [mac("import-cert.sh")], importEnv(s, { KS_MAC_CERT_P12_BASE64: FAKE_P12, KS_MAC_CERT_PASSWORD: FAKE_PW }).env);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /not a CI runner/);
+  assert.ok(!/add-trusted-cert|^sudo/m.test(calls(s)));
+});
+
+test("a failing set-key-partition-list stops with a clear error (codesign would wait for a password)", { skip: !onMac }, () => {
+  const s = stubs();
+  const r = run("sh", [mac("import-cert.sh")], importEnv(s, { GITHUB_ACTIONS: "true", STUB_PARTITION_FAIL: "1", KS_MAC_CERT_P12_BASE64: FAKE_P12, KS_MAC_CERT_PASSWORD: FAKE_PW }).env);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /::error[^\n]*set-key-partition-list/);
+});
+
 test("with the secrets: temporary keychain, identity by hash, nothing secret printed, clean-up deletes it", { skip: !onMac }, () => {
   const s = stubs();
-  const e = importEnv(s, { KS_MAC_CERT_P12_BASE64: FAKE_P12, KS_MAC_CERT_PASSWORD: FAKE_PW });
+  const e = importEnv(s, { GITHUB_ACTIONS: "true", KS_MAC_CERT_P12_BASE64: FAKE_P12, KS_MAC_CERT_PASSWORD: FAKE_PW });
   const r = run("sh", [mac("import-cert.sh")], e.env);
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const outText = readFileSync(e.out, "utf8");
@@ -120,7 +175,7 @@ test("a failed import still names the keychain (so it is deleted) and says nothi
     join(s.dir, "security"),
     `#!/bin/sh\necho "security $*" >> "${s.log}"\ncase "$1" in list-keychains) echo '    "/x/login.keychain-db"';; import) echo "bad ${FAKE_PW}" >&2; exit 1;; esac\nexit 0\n`,
   );
-  const e = importEnv(s, { KS_MAC_CERT_P12_BASE64: FAKE_P12, KS_MAC_CERT_PASSWORD: FAKE_PW });
+  const e = importEnv(s, { GITHUB_ACTIONS: "true", KS_MAC_CERT_P12_BASE64: FAKE_P12, KS_MAC_CERT_PASSWORD: FAKE_PW });
   const r = run("sh", [mac("import-cert.sh")], e.env);
   assert.equal(r.status, 1);
   assert.ok(!(r.stdout + r.stderr).includes(FAKE_PW));
@@ -230,4 +285,16 @@ test("the release workflow gives the secrets to one step, signs after the build,
   assert.ok(build >= 0 && build < imp && imp < sign && sign < verify && verify < clean && clean < selftest && selftest < dmg, "order");
   assert.match(steps[clean], /if: always\(\)/);
   assert.ok(!/KS_MAC_CERT|secrets\./.test(steps[sign] + steps[verify] + steps[clean]), "only the import step has the secrets");
+});
+
+test("the signing check workflow is manual, read-only, time-limited and has no secrets", () => {
+  const wf = readFileSync(join(root, ".github", "workflows", "mac-signing-check.yml"), "utf8");
+  const on = wf.slice(wf.indexOf("\non:"), wf.indexOf("\npermissions:"));
+  assert.match(on, /workflow_dispatch:/);
+  assert.ok(!/push:|pull_request|schedule:/.test(on));
+  assert.match(wf, /permissions:\n  contents: read\n/);
+  assert.match(wf, /timeout-minutes: 10/);
+  assert.match(wf, /runs-on: macos-/);
+  assert.ok(!/secrets\./.test(wf.replace(/^\s*#.*$/gm, "")), "no repository secret");
+  assert.match(wf, /remove-keychain\.sh/);
 });

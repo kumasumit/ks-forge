@@ -59,7 +59,27 @@ KC="$TMP/ks-mac-signing.keychain-db"
 FILE="$TMP/ks-mac-signing.p12"
 PEM="$TMP/ks-mac-signing.pem"
 umask 077
-trap 'rm -f "$FILE" "$PEM"' EXIT
+# The .p12 never stays; the public certificate (PEM) stays until remove-keychain.sh has taken its trust away.
+trap 'rm -f "$FILE"' EXIT
+
+# Runs a command with a time limit (seconds) and no input, so nothing can wait for a person.
+bounded() {
+  secs=$1; shift
+  "$@" < /dev/null &
+  pid=$!
+  n=0
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$n" -ge $((secs * 5)) ]; then
+      kill "$pid" 2>/dev/null; sleep 0.2; kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+      return 124
+    fi
+    sleep 0.2; n=$((n + 1))
+  done
+  wait "$pid"
+}
+fail() { echo "::error title=Mac signing::$1"; exit 1; }
+IN_CI=0
+if [ -n "${GITHUB_ACTIONS:-}" ] || [ "${CI:-}" = "true" ]; then IN_CI=1; fi
 
 KP=$(openssl rand -hex 24)
 echo "::add-mask::$KP"
@@ -79,7 +99,10 @@ if ! security import "$FILE" -k "$KC" -P "$PW" -f pkcs12 -T /usr/bin/codesign >/
   exit 1
 fi
 rm -f "$FILE"
-security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KP" "$KC" >/dev/null 2>&1
+# Without this codesign asks for the keychain password in a window: a hang. So a failure stops here.
+if ! bounded 60 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KP" "$KC" >/dev/null 2>&1; then
+  fail "The signing key could not be opened for codesign (set-key-partition-list failed or timed out); signing would wait for a password window."
+fi
 # The temporary keychain goes first in the search list, so codesign finds the identity in it.
 security list-keychains -d user -s "$KC" $(cat "$TMP/ks-mac-keychains.list")
 
@@ -88,10 +111,18 @@ if [ "$(printf '%s\n' "$IDS" | grep -c .)" -ne 1 ]; then
   echo "::error title=Mac signing::The .p12 must hold exactly one code-signing identity."
   exit 1
 fi
-# A self-signed certificate is not trusted by default: trust it for code signing in this keychain.
-if ! security find-identity -v -p codesigning "$KC" | grep -q "$IDS"; then
+# A self-signed certificate is not trusted by default, and codesign will not use an untrusted identity.
+# On CI the runner's passwordless sudo marks it trusted for code signing in the system keychain
+# (remove-keychain.sh takes that away). Outside CI nothing is changed: it would open a window.
+valid() { security find-identity -v -p codesigning "$KC" | grep -q "$IDS"; }
+if ! valid; then
+  [ "$IN_CI" = 1 ] || fail "The certificate is not trusted for code signing and this is not a CI runner, so it will not be changed (that would ask for a password). Trust it yourself or use ad hoc signing."
   security find-certificate -a -p "$KC" > "$PEM"
-  security add-trusted-cert -r trustRoot -p codeSign -k "$KC" "$PEM" >/dev/null 2>&1 || echo "::notice::Could not mark the certificate trusted; signing by its hash anyway."
+  echo "$IDS" > "$TMP/ks-mac-trusted.sha1"
+  if ! bounded "${KS_MAC_TRUST_TIMEOUT:-30}" sudo -n security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$PEM" >/dev/null 2>&1; then
+    fail "The certificate could not be marked trusted for code signing (sudo -n security add-trusted-cert failed or timed out)."
+  fi
+  valid || fail "The certificate is imported and trusted, but macOS still does not list it as a valid code-signing identity."
 fi
 echo "::notice title=Mac signing::Signing with the suite certificate (SHA-1 $IDS)."
 emit mode KS_MAC_MODE cert

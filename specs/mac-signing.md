@@ -39,3 +39,7 @@ ks-utility `app_update` (read only here): the update is accepted on the suite's 
 6. In B's terminal: `ls ~/Downloads` still works with no prompt. Pass.
 7. `codesign -d -r- "<app>"` for A and B: both `designated => identifier ... and certificate leaf = H"..."`, the same hash.
 8. Baseline: repeat 2 to 6 with two ad hoc builds. After the update `ls ~/Downloads` fails ("Operation not permitted") and the privacy bar shows; Full Disk Access shows the old entry that no longer applies. This confirms the grant is lost without the certificate.
+
+## Proving it on a runner without the real certificate
+
+`.github/workflows/mac-signing-check.yml` (manual, read-only, 10 minutes, no repository secret) makes a throwaway certificate with `make-signing-cert.sh`, imports it with `import-cert.sh`, signs two tiny apps with different contents, and checks both have the same designated requirement (different cdhash) and that each satisfies the other's. On CI `import-cert.sh` marks the certificate trusted with `sudo -n security add-trusted-cert -d ... System.keychain` under a time limit and `remove-keychain.sh` takes that away; outside CI it changes no trust. A failing `set-key-partition-list` or trust stops the job with a clear error instead of waiting for a password window.
