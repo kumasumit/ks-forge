@@ -14,9 +14,10 @@ function pane(opts: { typedOn?: boolean; atPrompt?: boolean } = {}) {
   const timers: { at: number; fn: () => void }[] = [];
   let reading = "";
   let readable = true;
+  let rest = "";
   let now = 1000;
   const gate = new PaneGate({
-    context: () => ({ reading, readable, atEnd: true, atPrompt: opts.atPrompt ?? true, cwd: "/w", shell: "posix", typedOn: opts.typedOn ?? false }),
+    context: () => ({ reading, readable, rest, atEnd: rest === "", atPrompt: opts.atPrompt ?? true, cwd: "/w", shell: "posix", typedOn: opts.typedOn ?? false }),
     now: () => now,
     schedule: (ms, fn) => void timers.push({ at: now + ms, fn }),
     startReview: (line, forced) => void reviews.push({ line, forced }),
@@ -30,8 +31,9 @@ function pane(opts: { typedOn?: boolean; atPrompt?: boolean } = {}) {
       if (gate.input(data)) pty.push(data);
     },
     /** The terminal now shows this line at the prompt. */
-    show(line: string) {
+    show(line: string, after = "") {
       reading = line;
+      rest = after;
       gate.reading(line);
     },
     /** A tall input, a lost marker, a full-screen program: the prompt cannot be read. */
@@ -293,4 +295,44 @@ test("FG-012 an Enter held on a cleared line never runs what is typed next", () 
   p.advance(ECHO_WAIT_MS + 50);
   assert.equal(p.reviews.length, 0);
   assert.equal(ran(p), false);
+});
+
+// issue: FG-012
+test("FG-012 moving the cursor into the line does not let Enter run the delete", () => {
+  const cuts: [string, string, string][] = [
+    ["Ctrl+A", "", LINE],
+    ["one to the right", "r", LINE.slice(1)],
+    ["after another command", "cd x", " && rm -r y"],
+  ];
+  for (const [name, before, after] of cuts) {
+    const p = armedPane();
+    p.show(LINE);
+    p.show(before, after);
+    p.write("\r");
+    p.advance(ECHO_WAIT_MS + 50);
+    p.write("\r");
+    assert.equal(ran(p), false, name);
+    assert.deepEqual(p.reviews, [{ line: before, forced: "unclear" }], name);
+    assert.ok(p.gate.guard.armed, name);
+  }
+  // Typed deletes with the switch on: the whole line counts, not only the part before the cursor.
+  const typed = pane({ typedOn: true });
+  typed.show("", "rm -r build");
+  typed.write("\r");
+  assert.equal(ran(typed), false);
+  const ls = pane({ typedOn: true });
+  ls.show("l", "s -la");
+  ls.write("\r");
+  assert.deepEqual(ls.pty, ["\r"]);
+});
+
+// issue: FG-012
+test("FG-012 an edited line with an unread prefix is asked about, and odd names do not break the parser", () => {
+  const p = armedPane();
+  p.show(LINE);
+  p.show("sudo -nu bob rm -r other");
+  p.write("\r");
+  assert.equal(ran(p), false);
+  assert.deepEqual(p.reviews, [{ line: "sudo -nu bob rm -r other", forced: "unreadable" }]);
+  assert.equal(commandClass("constructor -x y"), "ordinary");
 });

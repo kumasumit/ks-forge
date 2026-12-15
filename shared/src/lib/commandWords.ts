@@ -42,7 +42,8 @@ export function commandIndex(values: readonly string[]): number {
       i++;
       continue;
     }
-    const p = PREFIXES[wordOf(v)];
+    const name = wordOf(v);
+    const p = Object.hasOwn(PREFIXES, name) ? PREFIXES[name] : undefined;
     if (!p) return i;
     i++;
     while (i < values.length && values[i].startsWith("-") && values[i].length > 1) {

@@ -142,6 +142,8 @@ export interface DeleteConfirm {
   line: string;
   /** The command shown: the line, or what KS Forge typed when the prompt could not be read. */
   shown: string;
+  /** What followed the cursor when the confirmation opened. */
+  rest: string;
   cwd: string;
   target: string | null;
   mode: "resolved" | "unresolved";
@@ -1365,6 +1367,7 @@ export class App {
           return {
             reading: session?.getPromptInput() ?? "",
             atEnd: session?.isCursorAtEndOfInput() ?? false,
+            rest: session?.getPromptRest() ?? "",
             readable: session?.isPromptReadable() ?? false,
             atPrompt: !!session && session.atPrompt && session.isNormalBuffer(),
             cwd: session?.cwd ?? "",
@@ -1410,7 +1413,7 @@ export class App {
       const review = forced
         ? ({ kind: "unresolved", reason: forced } as const)
         : reviewDeleteLine({ line, shell, armed, typedOn: this.state.settings.confirmTypedDeletes, cwd, nested, atEnd: session.isCursorAtEndOfInput() });
-      const base = { paneId, line, shown: forced && armed ? armed.inserted : line, cwd, busy: false };
+      const base = { paneId, line, shown: (line + session.getPromptRest()).trim() || (armed?.inserted ?? ""), rest: session.getPromptRest(), cwd, busy: false };
       let confirm: DeleteConfirm | null = null;
       if (review.kind === "pass") {
         this.releaseLine(session, line);
@@ -1467,7 +1470,7 @@ export class App {
     const c = this.state.deleteConfirm;
     const session = c ? this.sessions.get(c.paneId) : undefined;
     if (!c || !session || c.busy) return;
-    const same = session.getPromptInput() === c.line;
+    const same = session.getPromptInput() === c.line && session.getPromptRest() === c.rest;
     this.guards.get(c.paneId)?.guard.disarm();
     this.closeDelete(c.paneId);
     if (same) session.sendUnguarded("\r");

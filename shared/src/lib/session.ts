@@ -545,6 +545,20 @@ export class Session implements WebglOwner {
   }
 
   /** True when the terminal cursor is at the visual end of the current command input. */
+  /** The rest of the input after the cursor, on this row and the ones below it; "" at the end. */
+  getPromptRest(): string {
+    if (!this.isPromptReadable() || this.isCursorAtEndOfInput()) return "";
+    const buf = this.term.buffer.active;
+    const y = buf.baseY + buf.cursorY;
+    let out = (buf.getLine(y)?.translateToString(true) ?? "").slice(buf.cursorX);
+    for (let i = 1; i <= 8; i++) {
+      const row = buf.getLine(y + i)?.translateToString(true) ?? "";
+      if (!row) break;
+      out += row;
+    }
+    return out;
+  }
+
   isCursorAtEndOfInput(): boolean {
     if (!this.atPrompt || !this.isNormalBuffer()) return false;
     const buf = this.term.buffer.active;

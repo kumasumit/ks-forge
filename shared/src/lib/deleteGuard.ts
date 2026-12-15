@@ -6,6 +6,7 @@
 
 import { analyzeDeleteLine } from "./deleteCommand.ts";
 import { reviewDeleteLine } from "./deleteReview.ts";
+import { commandClass } from "./spaceFix.ts";
 import type { ShellKind } from "./shellQuote.ts";
 
 /** How long a held Enter waits for the typed line to show up before KS Forge asks anyway. */
@@ -18,6 +19,8 @@ export interface GuardContext {
   /** What the prompt reads right now (`getPromptInput`; "" also when it cannot be read). */
   reading: string;
   atEnd: boolean;
+  /** What follows the cursor on the line ("" at the end): Enter runs it too, wherever the cursor is. */
+  rest: string;
   /** The prompt can be read, so a reading of "" means an empty line (not a tall input or a lost marker). */
   readable: boolean;
   /** At a prompt of the normal screen (not inside a program). */
@@ -92,6 +95,7 @@ export class DeleteGuard {
       a.emptySince = null;
       // Something else is being typed by now: that Enter was not for it.
       if (c.reading !== "") return { kind: "allow" };
+      if (!c.atEnd) return { kind: "review", line: "", forced: "unclear" };
       if (!c.readable) return { kind: "review", line: "", forced: "unclear" };
       this.armed = null; // the person cleared the line: nothing is left to confirm
     }
@@ -114,17 +118,22 @@ export class DeleteGuard {
       }
       const r = c.reading;
       if (r === a.inserted) return { kind: "review", line: r };
+      // The cursor is inside the line: the reading is only a part of what Enter runs.
+      if (!c.atEnd) return { kind: "review", line: r, forced: "unclear" };
       if (r === "") {
         if (!c.readable) return { kind: "review", line: r, forced: "unclear" };
         a.emptySince ??= c.now;
         return { kind: "wait" };
       }
       if (analyzeDeleteLine(r, c.shell)) return { kind: "review", line: r };
+      if (a.inserted.startsWith(r)) return { kind: "review", line: r, forced: "unclear" };
+      if (commandClass(r, c.shell) === "delete") return { kind: "review", line: r, forced: "unreadable" };
       // Another command was typed in its place: the suggestion is over.
       this.armed = null;
       return { kind: "allow" };
     }
-    if (!c.typedOn || !c.atPrompt || !c.reading.trim()) return { kind: "allow" };
+    if (!c.typedOn || !c.atPrompt || !(c.reading + c.rest).trim()) return { kind: "allow" };
+    if (!c.atEnd && analyzeDeleteLine(c.reading + c.rest, c.shell)) return { kind: "review", line: c.reading, forced: "unclear" };
     const quick = reviewDeleteLine({ line: c.reading, shell: c.shell, armed: null, typedOn: true, cwd: c.cwd, nested: false, atEnd: c.atEnd });
     return quick.kind === "pass" ? { kind: "allow" } : { kind: "review", line: c.reading };
   }
