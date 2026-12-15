@@ -314,6 +314,7 @@
   "ac.title": "सुझाव",
   "ac.hintGhost": "सुझाव चुनें",
   "ac.formEscaped": "बैकस्लैश के साथ",
+  "ac.formQuotedSingle": "एकल उद्धरण चिह्न में",
   "ac.formQuoted": "उद्धरण चिह्न में",
   "ac.fixHint": "क्या आपका मतलब यह था:",
   "ac.fixAccept": "से डालें",

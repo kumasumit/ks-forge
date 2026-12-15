@@ -2,10 +2,12 @@
 // suggestion text right after the terminal cursor, and (2) an adaptive floating completion
 // popup with subcommands, flags, git branches, scripts, paths, and ranked history.
 
+import { quoteStyleOf } from "../lib/shellQuote.ts";
 import { useLayoutEffect, useRef, useState } from "react";
 import { app } from "../lib/app.ts";
 import { useApp } from "../lib/useApp.ts";
 import type { Session, CursorRect } from "../lib/session.ts";
+import { popupGeometry } from "../lib/acLayout.ts";
 import { fixRowParts } from "../lib/fixRows.ts";
 import { fontStack } from "../lib/settings.ts";
 import { t } from "../lib/i18n.ts";
@@ -30,16 +32,15 @@ export function AutocompleteOverlay({ session }: { session: Session }) {
   if ((!active && !hint && !privacy) || !rect) return null;
 
   const font = fontStack(s.settings.fontFamily, s.platform);
-  const hostEl = hostRef.current?.parentElement;
-  const hostW = hostEl?.clientWidth ?? 800;
-  const hostH = hostEl?.clientHeight ?? 500;
-  const popupW = Math.min(380, Math.max(220, hostW - 24));
-  const popupLeft = Math.max(8, Math.min(rect.left, hostW - popupW - 8));
-  const spaceBelow = hostH - (rect.top + rect.cellHeight);
-  const placeAbove = spaceBelow < 210 && rect.top > 210;
-  const popupTop = placeAbove ? Math.max(8, rect.top - Math.min(240, ac.items.length * 30 + 28)) : rect.top + rect.cellHeight + 4;
+  const hostW = rect.hostWidth;
+  const hostH = rect.hostHeight;
+  const geo = popupGeometry(rect, hostW, hostH, ac.items.length);
+  const popupW = geo.width;
+  const popupLeft = geo.left;
+  const popupTop = geo.top;
 
-  const formTag = (form?: string) => (form === "escaped" ? t("ac.formEscaped") : form === "quoted" ? t("ac.formQuoted") : "");
+  const formTag = (form?: string, insert = "") =>
+    form === "escaped" ? t("ac.formEscaped") : form === "quoted" ? t(quoteStyleOf(insert) === "single" ? "ac.formQuotedSingle" : "ac.formQuoted") : "";
 
   return (
     <div ref={hostRef} className="ac-layer" aria-live="polite">
@@ -112,7 +113,7 @@ export function AutocompleteOverlay({ session }: { session: Session }) {
           className="ac-popup"
           role="listbox"
           aria-label={t("ac.title")}
-          style={{ left: `${popupLeft}px`, top: `${popupTop}px`, width: `${popupW}px` }}
+          style={{ left: `${popupLeft}px`, top: `${popupTop}px`, width: `${popupW}px`, maxHeight: `${geo.maxHeight}px` }}
           onMouseDown={(e) => e.preventDefault()}
         >
           {ac.items.map((item, i) => (
@@ -126,7 +127,7 @@ export function AutocompleteOverlay({ session }: { session: Session }) {
             >
               <span className={`ac-kind kind-${item.kind}`}>{item.kind}</span>
               <span className="ac-label mono">{item.label}</span>
-              <span className="ac-detail muted">{formTag(item.form) || item.detail}</span>
+              <span className="ac-detail muted">{formTag(item.form, item.insert) || item.detail}</span>
             </button>
           ))}
           <div className="ac-foot muted">

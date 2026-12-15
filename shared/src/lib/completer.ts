@@ -36,6 +36,8 @@ export interface CompletionInput {
   sshHosts: string[];
   /** Active shell's quoting rules (default `posix`). */
   shell?: ShellKind;
+  /** The app runs on Windows: PowerShell and Command Prompt paths end folders with a backslash. */
+  windows?: boolean;
 }
 
 export interface CompletionResult {
@@ -48,6 +50,15 @@ export interface CompletionResult {
   /** Whether the active cursor position wants filesystem path candidates from Rust. */
   needsPaths: boolean;
   dirsOnly: boolean;
+}
+
+/**
+ * Rust lists folders with `/`. In PowerShell and Command Prompt on Windows a folder ends with `\`
+ * unless the word being completed already uses `/` (FG-014).
+ */
+export function windowsSeparator(p: PathCandidate, typed: string): PathCandidate {
+  if (typed.includes("/") || !p.insert.endsWith("/")) return p;
+  return { ...p, insert: p.insert.slice(0, -1) + "\\", label: p.label.endsWith("/") ? p.label.slice(0, -1) + "\\" : p.label };
 }
 
 /** Determines whether the cursor context should query Rust for filesystem path completion. */
@@ -212,7 +223,8 @@ export function buildCompletions(input: CompletionInput): CompletionResult {
     // offered in every form the active shell accepts (escaped and quoted on zsh/bash, quoted on
     // PowerShell and cmd); a token that already opened a quote is completed inside that quote.
     const shell = input.shell ?? "posix";
-    for (const p of input.pathCandidates) {
+    for (const raw of input.pathCandidates) {
+      const p = input.windows && shell !== "posix" ? windowsSeparator(raw, tok) : raw;
       const base = (p.kind === "dir" ? 85 : 80) + (tok && p.label.toLowerCase().startsWith(tok.toLowerCase()) ? 15 : 0);
       const forms: { form: PathForm; insert: string; bonus: number }[] = [];
       if (ctx.openQuote) {

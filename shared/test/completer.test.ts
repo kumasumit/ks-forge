@@ -108,3 +108,52 @@ test("FG-009 home prefix stays outside the quotes so the shell expands it", () =
   });
   assert.deepEqual(res.items.map((i) => i.insert), ["~/KS\\ Project/", '~/"KS Project"/']);
 });
+
+import { quoteStyleOf } from "../src/lib/shellQuote.ts";
+import { popupGeometry } from "../src/lib/acLayout.ts";
+
+const onWindows = (line: string, shell: "powershell" | "cmd", windows: boolean) =>
+  buildCompletions({
+    line,
+    history: [],
+    gitRefs: null,
+    recipes: [],
+    pathCandidates: [{ label: "KS Project/", insert: "KS Project/", kind: "dir" }],
+    pathCommands: [],
+    sshHosts: [],
+    shell,
+    windows,
+  });
+
+// issue: FG-014
+test("FG-014 on Windows a PowerShell or cmd folder ends with a backslash, and the quote tag matches the quote", () => {
+  const ps = onWindows("cd KS", "powershell", true).items[0];
+  assert.equal(ps.insert, "'KS Project\\'");
+  assert.equal(quoteStyleOf(ps.insert), "single");
+  const cmd = onWindows("cd KS", "cmd", true).items[0];
+  assert.equal(cmd.insert, '"KS Project\\"');
+  assert.equal(quoteStyleOf(cmd.insert), "double");
+  assert.equal(quoteStyleOf('"KS Project"/'), "double");
+  assert.equal(quoteStyleOf("~/'x y'"), "single");
+  // pwsh on macOS and a word the user already wrote with `/` keep the slash.
+  assert.equal(onWindows("cd KS", "powershell", false).items[0].insert, "'KS Project/'");
+  assert.equal(onWindows("cd ./KS", "powershell", true).items[0].insert, "'KS Project/'");
+});
+
+// issue: FG-015
+test("FG-015 the popup always fits a narrow pane and keeps inside it", () => {
+  for (const hostW of [120, 160, 200, 240, 400, 900]) {
+    const g = popupGeometry({ left: hostW - 10, top: 100, cellHeight: 18 }, hostW, 400, 6);
+    assert.ok(g.left >= 0 && g.left + g.width <= hostW, `width ${hostW}: ${JSON.stringify(g)}`);
+    assert.ok(g.top >= 0 && g.top + g.maxHeight <= 400, `height ${hostW}: ${JSON.stringify(g)}`);
+  }
+  assert.equal(popupGeometry({ left: 0, top: 10, cellHeight: 18 }, 900, 500, 3).width, 380);
+});
+
+// issue: FG-015
+test("FG-015 the popup goes above the cursor near the bottom and shrinks to the room it has", () => {
+  const low = popupGeometry({ left: 20, top: 360, cellHeight: 18 }, 600, 400, 12);
+  assert.ok(low.above && low.top + low.maxHeight <= 360);
+  const high = popupGeometry({ left: 20, top: 20, cellHeight: 18 }, 600, 400, 12);
+  assert.ok(!high.above && high.top === 42);
+});

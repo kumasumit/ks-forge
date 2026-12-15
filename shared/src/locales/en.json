@@ -314,6 +314,7 @@
   "ac.title": "Suggestions",
   "ac.hintGhost": "accept ghost",
   "ac.formEscaped": "with backslashes",
+  "ac.formQuotedSingle": "in single quotes",
   "ac.formQuoted": "in double quotes",
   "ac.fixHint": "Did you mean",
   "ac.fixAccept": "to insert",

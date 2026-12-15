@@ -1167,6 +1167,7 @@ export class App {
       pathCommands: this.pathCommandsCache,
       sshHosts: this.state.sshHosts,
       shell: shellKind,
+      windows: this.state.platform === "windows",
     });
     const st = this.state.settings;
     const atEnd = session.isCursorAtEndOfInput();

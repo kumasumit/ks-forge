@@ -62,6 +62,9 @@ export interface CursorRect {
   top: number;
   cellWidth: number;
   cellHeight: number;
+  /** The pane host the popup is placed in. */
+  hostWidth: number;
+  hostHeight: number;
 }
 
 const MAX_MARKS = 2000;
@@ -551,6 +554,8 @@ export class Session implements WebglOwner {
       top: rect.top - hostRect.top + buf.cursorY * cellHeight,
       cellWidth,
       cellHeight,
+      hostWidth: hostRect.width,
+      hostHeight: hostRect.height,
     };
   }
 

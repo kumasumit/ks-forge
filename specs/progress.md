@@ -7,6 +7,12 @@ tags: [plan, progress]
 
 # Progress
 
+## FG-011 to FG-015: fix-it drop-down, delete confirmation, macOS folder help, autocomplete fixes (2026-12-15, branch `feat/fg-delete-confirm-folder-help`)
+
+- **Built (owner decisions D50, D51, D52 without signing):** drop-down of every reading for `grep` and delete commands (FG-011); delete confirmation with Cancel / Move to Trash (Recycle Bin) / Delete permanently, bounded counting, setting `confirmTypedDeletes` (FG-012, `delete.rs`, `deleteCommand.ts`, `deleteReview.ts`); macOS purpose strings (en, hi), privacy bar, one-time Full Disk Access tip (FG-013); PowerShell row tag and `\` separator (FG-014); popup fits narrow panes (FG-015).
+- **Verified here (macOS, automated only):** `npm run build`, `npm test`, `npm run test:lang`, `node --test scripts/test/`, `cargo test`, `cargo clippy -D warnings`, suite-check. The Windows `trash_item` (`SHFileOperationW`) was type-checked in a stand-alone crate for `x86_64-pc-windows-msvc`, not built with the app.
+- **Not verified:** the real Trash on macOS and the Recycle Bin on Windows, the confirmation and drop-down in the running app, the privacy bar against a real TCC denial, the purpose strings in a built `.app`, Hindi layout of the new text.
+
 ## FG-009: names with spaces in autocomplete, split-path hint (2026-12-15)
 
 - Autocomplete offers a name with a space or special character escaped and quoted (zsh, bash) or quoted only (PowerShell, Command Prompt), completes inside an opened quote and after `\ `; a failed `cd KS Project` shows the quoted command (Tab inserts it, Esc dismisses; never run). Checked by `shared/test/{completer,cmdLexer,spaceFix}.test.ts`, `complete.rs` and the self-test.

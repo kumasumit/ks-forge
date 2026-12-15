@@ -5,6 +5,11 @@
 export type ShellKind = "posix" | "powershell" | "cmd";
 export type PathForm = "plain" | "escaped" | "quoted";
 
+/** Which quote a quoted insert text uses (`'KS Project'` single, `"KS Project"` double); a `~/` prefix is skipped. */
+export function quoteStyleOf(insert: string): "single" | "double" {
+  return insert.replace(/^~[\\/]/, "").startsWith("'") ? "single" : "double";
+}
+
 /** Maps a KS Forge profile id (zsh, bash, pwsh, powershell, cmd, git-bash, ...) to its quoting rules. */
 export function shellKindForProfile(profileId: string): ShellKind {
   if (profileId === "cmd") return "cmd";
