@@ -12,23 +12,28 @@ import type { ShellKind } from "./shellQuote.ts";
 /** How long a held Enter waits for the typed line to show up before KS Forge asks anyway. */
 export const ECHO_WAIT_MS = 700;
 
-/** Data that can make a shell run its line: CR, LF (also inside a paste) and Ctrl+O. */
-const RUNS_LINE = /[\r\n\x0f]/;
+/** Data that can make a shell run its line: CR, LF (also inside a paste), Ctrl+O and the coded Enter keys. */
+const RUNS_LINE = /[\r\n\x0f]|\x1bOM|\x1b\[13(?:;\d+)?u/;
 
 /** A paste the shell asked to have wrapped: its line breaks do not run anything, the next Enter does. */
 const WRAPPED_PASTE = /^\x1b\[200~[^\x1b]*\x1b\[201~$/;
 
+/** The character that, right before a line break, continues the command on the next line. */
+const CONTINUES: Record<ShellKind, RegExp> = { posix: /\\\r?\n|\\\r/g, powershell: /`\r?\n|`\r/g, cmd: /\^\r?\n|\^\r/g };
+
 /**
- * Input that brings its own delete and the line break that runs it (a paste into a shell without wrapped
- * pastes, a workflow): the prompt has not shown that text yet, so it is read from the data.
+ * Input that brings its own recursive delete and the line break that runs it (a paste into a shell
+ * without wrapped pastes, a workflow, Enter right behind a paste): the prompt has not shown that text
+ * yet, so it is read from the data. `early` is what was sent before and is not on the prompt either.
  */
-function bringsDelete(data: string, c: GuardContext): boolean {
-  const lines = data.split(/[\r\n\x0f]/);
+function bringsDelete(data: string, early: string, c: GuardContext): boolean {
+  const all = (early + data).replace(/\x1b\[20[01]~/g, "").replace(CONTINUES[c.shell], " ");
+  const lines = all.split(RUNS_LINE);
   lines.pop(); // not run: nothing follows it
   return lines.some((raw, i) => {
     const text = raw.replace(/[\x00-\x1f\x7f]/g, "");
     if (!text.trim()) return false;
-    return [text, ...(i === 0 ? [c.reading + text + c.rest] : [])].some((l) => analyzeDeleteLine(l, c.shell) !== null || commandClass(l, c.shell) === "delete");
+    return [text, ...(i === 0 ? [c.reading + text + c.rest] : [])].some((l) => !l.trimStart().startsWith("#") && analyzeDeleteLine(l, c.shell)?.recursive === true);
   });
 }
 
@@ -76,6 +81,8 @@ export class DeleteGuard {
   armed: Armed | null = null;
   /** A review or its confirmation is open for this pane. */
   busy = false;
+  /** Text sent to a prompt that has not shown it yet. */
+  private early = { text: "", reading: "", at: 0 };
 
   arm(inserted: string, cwd: string): void {
     this.armed = { inserted, cwd, seen: false, pendingSince: null, emptySince: null };
@@ -124,7 +131,11 @@ export class DeleteGuard {
   write(data: string, c: GuardContext): GuardAction {
     // Ctrl+C drops the line in every shell. Before the echo it may race the typed text, so it stays armed.
     if (data === "\x03" && this.armed?.seen) this.armed = null;
-    if (!RUNS_LINE.test(data)) return { kind: "allow" };
+    const early = this.early.reading === c.reading && c.now - this.early.at < ECHO_WAIT_MS ? this.early.text : "";
+    if (!RUNS_LINE.test(data) || WRAPPED_PASTE.test(data)) {
+      this.early = { text: early + data, reading: c.reading, at: c.now };
+      if (!RUNS_LINE.test(data)) return { kind: "allow" };
+    } else this.early = { text: "", reading: "", at: 0 };
     if (this.busy) return { kind: "hold" };
     const a = this.armed;
     if (a) {
@@ -149,9 +160,9 @@ export class DeleteGuard {
       if (commandClass(r, c.shell) === "delete") return { kind: "review", line: r, forced: "unreadable" };
       // Another command was typed in its place: the suggestion is over.
       this.armed = null;
-      if (bringsDelete(data, c)) return { kind: "refuse" };
+      if (!WRAPPED_PASTE.test(data) && bringsDelete(data, early, c)) return { kind: "refuse" };
     }
-    if (c.typedOn && c.atPrompt && !WRAPPED_PASTE.test(data) && bringsDelete(data, c)) return { kind: "refuse" };
+    if (c.typedOn && c.atPrompt && !WRAPPED_PASTE.test(data) && bringsDelete(data, early, c)) return { kind: "refuse" };
     if (!c.typedOn || !c.atPrompt || !(c.reading + c.rest).trim()) return { kind: "allow" };
     if (!c.atEnd && analyzeDeleteLine(c.reading + c.rest, c.shell)) return { kind: "review", line: c.reading, forced: "unclear" };
     const quick = reviewDeleteLine({ line: c.reading, shell: c.shell, armed: null, typedOn: true, cwd: c.cwd, nested: false, atEnd: c.atEnd });

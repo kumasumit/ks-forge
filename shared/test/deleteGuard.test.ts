@@ -372,3 +372,41 @@ test("FG-012 input that brings its own delete and line break is refused, not run
     assert.equal(p.refused.length, 0, data);
   }
 });
+
+// issue: FG-012
+test("FG-012 a continued line, Enter right behind a paste and coded Enter keys are read too", () => {
+  for (const writes of [
+    ["rm\\\n -rf x\n"],
+    ["rm -rf ~/Desktop", "\r"],
+    ["\x1b[200~rm -rf x\x1b[201~", "\r"],
+    ["rm -rf x\x1bOM"],
+    ["rm -rf x\x1b[13u"],
+  ]) {
+    const p = pane({ typedOn: true });
+    for (const w of writes) p.write(w);
+    assert.equal(p.refused.length, 1, writes.join("|"));
+    assert.equal(p.pty.includes("\r"), false);
+  }
+  // Enter again, once the line is on the prompt, asks as usual.
+  const p = pane({ typedOn: true });
+  p.write("rm -rf x");
+  p.write("\r");
+  p.show("rm -rf x");
+  p.write("\r");
+  assert.equal(ran(p), false);
+  assert.deepEqual(p.reviews, [{ line: "rm -rf x", forced: null }]);
+  // Fast typing of something else is never held.
+  const q = pane({ typedOn: true });
+  for (const k of ["l", "s", "\r"]) q.write(k);
+  assert.deepEqual(q.pty, ["l", "s", "\r"]);
+});
+
+// issue: FG-012
+test("FG-012 ordinary pastes that only mention or do a small delete are not refused", () => {
+  for (const data of ["# rm -rf x\n", "rm --help\n", "rm -v\n", "vim rm\n", "rm a.txt\n", "git rm -r x\n"]) {
+    const p = pane({ typedOn: true });
+    p.write(data);
+    assert.deepEqual(p.pty, [data], data);
+    assert.equal(p.refused.length, 0, data);
+  }
+});
