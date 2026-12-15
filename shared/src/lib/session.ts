@@ -2,6 +2,7 @@
 // shell on a PTY in Rust. A session lives outside React: its element is moved between panes
 // when the layout changes, so splitting or zooming never restarts the shell or loses scrollback.
 
+import { tailIsEnd } from "./promptTail.ts";
 import { Terminal, type ITheme, type IDecoration, type IMarker } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
@@ -562,10 +563,9 @@ export class Session implements WebglOwner {
   isCursorAtEndOfInput(): boolean {
     if (!this.atPrompt || !this.isNormalBuffer()) return false;
     const buf = this.term.buffer.active;
-    const line = buf.getLine(buf.baseY + buf.cursorY)?.translateToString(true) ?? "";
-    const after = line.slice(buf.cursorX);
-    // Treat empty tail or large RPROMPT gap (4+ leading spaces) as end-of-input.
-    return after.length === 0 || /^\s{4,}/.test(after);
+    const y = buf.baseY + buf.cursorY;
+    const after = (buf.getLine(y)?.translateToString(true) ?? "").slice(buf.cursorX);
+    return tailIsEnd(after, buf.getLine(y + 1)?.isWrapped ?? false);
   }
 
   /** Pixel geometry of the active terminal cursor relative to `.pane-host`. */

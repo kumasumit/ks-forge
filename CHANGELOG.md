@@ -4,6 +4,7 @@ All notable changes to KS Forge. Versions follow [SemVer](https://semver.org/); 
 
 ## [0.5.0] - 2026-12-16
 
+- **Delete confirmation on Windows (FG-022, FG-023):** it shows a normal folder path, still names the folder after you correct a typing mistake in PowerShell, and Move to Recycle Bin handles network and WSL folders.
 - **Autocomplete works at macOS prompts again (FG-019, FG-020, FG-021):** the ghost text and popup never appeared in zsh or bash on macOS (the password-prompt guard mistook the shell's own line editor for a password prompt). Also, a suggestion for a command that had already finished no longer appears over the "Did you mean" drop-down, and that drop-down opens above the cursor when there is no room below it.
 - **Mac builds signed with one certificate (D52, FG-017):** every Mac build is signed with the suite's self-signed certificate, so macOS keeps the Full Disk Access and folder grants when KS Forge updates itself. The first update from an older, ad hoc build asks for the grant once more. Also (FG-016): purpose strings for removable and network drives (English and Hindi), and the "macOS is blocking this folder" bar no longer appears for system folders or Movies, Music and Pictures.
 - **Autocomplete fixes (FG-014, FG-015):** on Windows a PowerShell or Command Prompt folder row now ends with `\` instead of `/`, and a single-quoted PowerShell row is tagged "in single quotes" (not "in double quotes"); the autocomplete popup now fits inside a narrow pane instead of being cut off at its edge.
