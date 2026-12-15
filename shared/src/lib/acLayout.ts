@@ -14,6 +14,10 @@ const ROW = 30;
 const CHROME = 28;
 const FIX_ROW = 46;
 const FIX_CHROME = 52;
+const FIX_LINE = 16;
+/** The widest fixed-width character at the command's 12px (Menlo, Cascadia and Consolas are all below it). */
+const FIX_CHAR = 7.4;
+const FIX_MAX = 380;
 
 function place(rect: { left: number; top: number; cellHeight: number }, hostW: number, hostH: number, wanted: number, cap = wanted): PopupGeometry {
   const width = Math.max(96, Math.min(380, hostW - 2 * MARGIN));
@@ -32,7 +36,13 @@ export function popupGeometry(rect: { left: number; top: number; cellHeight: num
   return place(rect, hostW, hostH, Math.min(256, Math.max(1, items) * ROW + CHROME));
 }
 
-/** The fix-it drop-down (two-line rows, a title and a key line): above the cursor when there is no room below it (FG-021). */
-export function fixMenuGeometry(rect: { left: number; top: number; cellHeight: number }, hostW: number, hostH: number, rows: number): PopupGeometry {
-  return place(rect, hostW, hostH, Math.min(320, Math.max(1, rows) * FIX_ROW + FIX_CHROME), 320);
+/**
+ * The fix-it drop-down (a title, a key line, and per row a description and its command): above the cursor when
+ * there is no room below it (FG-021). A command is shown whole, so a long one takes more lines (FG-025).
+ */
+export function fixMenuGeometry(rect: { left: number; top: number; cellHeight: number }, hostW: number, hostH: number, commands: readonly string[]): PopupGeometry {
+  const width = Math.max(96, Math.min(380, hostW - 2 * MARGIN));
+  const perLine = Math.max(8, Math.floor((width - 20) / FIX_CHAR));
+  const more = commands.reduce((n, c) => n + Math.max(0, Math.ceil(c.length / perLine) - 1), 0);
+  return place(rect, hostW, hostH, Math.min(FIX_MAX, Math.max(1, commands.length) * FIX_ROW + more * FIX_LINE + FIX_CHROME), FIX_MAX);
 }

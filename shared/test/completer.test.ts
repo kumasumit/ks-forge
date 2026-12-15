@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildCompletions, ptyDeltaForSuggestion } from "../src/lib/completer.ts";
@@ -160,10 +161,21 @@ test("FG-015 the popup goes above the cursor near the bottom and shrinks to the 
 
 // issue: FG-021
 test("FG-021 the fix-it drop-down goes above a cursor near the bottom and stays inside a narrow pane", () => {
-  const low = fixMenuGeometry({ left: 20, top: 520, cellHeight: 18 }, 138, 662, 4);
+  const low = fixMenuGeometry({ left: 20, top: 520, cellHeight: 18 }, 138, 662, ["a", "b", "c", "d"]);
   assert.ok(low.above, "no room below the cursor");
   assert.ok(low.top >= 0 && low.top + low.maxHeight <= 520, JSON.stringify(low));
   assert.ok(low.left >= 0 && low.left + low.width <= 138, JSON.stringify(low));
-  const high = fixMenuGeometry({ left: 20, top: 20, cellHeight: 18 }, 900, 662, 4);
-  assert.ok(!high.above && high.top === 42 && high.maxHeight <= 320);
+  const high = fixMenuGeometry({ left: 20, top: 20, cellHeight: 18 }, 900, 662, ["a", "b", "c", "d"]);
+  assert.ok(!high.above && high.top === 42 && high.maxHeight <= 380);
+});
+
+// issue: FG-025
+test("FG-025 a long command in the fix-it drop-down is shown whole, and the menu makes room for its lines", () => {
+  const long = "Remove-Item -Recurse 'KS Holiday Photos 2026 backup from the old laptop'";
+  const at = { left: 20, top: 520, cellHeight: 18 };
+  // Room for the short rows below the cursor, not for the long ones: the menu moves above it.
+  assert.equal(fixMenuGeometry(at, 900, 700, ["rm x"]).above, false);
+  assert.equal(fixMenuGeometry(at, 900, 700, [long, long]).above, true);
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+  assert.match(css, /\.ac-fix-row \.ac-label \{[^}]*white-space: normal;[^}]*overflow-wrap: anywhere;/);
 });
