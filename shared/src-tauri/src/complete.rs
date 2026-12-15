@@ -149,4 +149,26 @@ mod tests {
         assert!(dirs.iter().all(|c| c.kind == "dir" && c.insert.ends_with('/')));
         let _ = fs::remove_dir_all(&d);
     }
+
+    // issue: FG-009
+    #[test]
+    fn fg009_names_with_spaces_complete_by_prefix_and_substring_and_stay_raw() {
+        let d = std::env::temp_dir().join(format!("ksforge-complete-space-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("KS Project")).unwrap();
+        fs::write(d.join("My Notes.txt"), "").unwrap();
+
+        let by_prefix = complete_paths(d.to_str().unwrap(), &d, "KS", true, 20);
+        assert_eq!(by_prefix.len(), 1);
+        assert_eq!(by_prefix[0].insert, "KS Project/");
+        assert_eq!(by_prefix[0].label, "KS Project/");
+        // The quote or backslash the user typed is removed by the interface before the lookup.
+        let partial_with_space = complete_paths(d.to_str().unwrap(), &d, "ks pro", true, 20);
+        assert_eq!(partial_with_space[0].insert, "KS Project/");
+        let file = complete_paths(d.to_str().unwrap(), &d, "My N", false, 20);
+        assert_eq!(file[0].insert, "My Notes.txt");
+        let nested = complete_paths(d.to_str().unwrap(), &d, "KS Project/", false, 20);
+        assert!(nested.is_empty());
+        let _ = fs::remove_dir_all(&d);
+    }
 }

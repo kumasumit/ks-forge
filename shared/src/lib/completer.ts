@@ -6,6 +6,7 @@
 import { CLI_SPECS, type ArgHint } from "./cliSpecs.ts";
 import { parseCommandContext, type CommandContext } from "./cmdLexer.ts";
 import { fuzzyScore } from "./text.ts";
+import { canEscape, escapePosix, needsQuoting, quoteForShell, type PathForm, type ShellKind } from "./shellQuote.ts";
 import type { GitRefs, PathCandidate, ProjectRecipe, RankedHistory } from "./tauri.ts";
 
 export type SuggestionKind = "history" | "subcommand" | "flag" | "branch" | "script" | "path" | "command" | "host";
@@ -21,6 +22,8 @@ export interface Suggestion {
   replacesWholeLine?: boolean;
   /** Append a trailing space when accepted (e.g. subcommand or flag). */
   appendSpace?: boolean;
+  /** Path suggestions only: how a name with a space or other special character is written. */
+  form?: PathForm;
 }
 
 export interface CompletionInput {
@@ -31,6 +34,8 @@ export interface CompletionInput {
   pathCandidates: PathCandidate[];
   pathCommands: string[];
   sshHosts: string[];
+  /** Active shell's quoting rules (default `posix`). */
+  shell?: ShellKind;
 }
 
 export interface CompletionResult {
@@ -203,16 +208,32 @@ export function buildCompletions(input: CompletionInput): CompletionResult {
       }
     }
 
-    // 6. Filesystem path candidates
+    // 6. Filesystem path candidates. Names with a space or other shell-special character are
+    // offered in every form the active shell accepts (escaped and quoted on zsh/bash, quoted on
+    // PowerShell and cmd); a token that already opened a quote is completed inside that quote.
+    const shell = input.shell ?? "posix";
     for (const p of input.pathCandidates) {
-      add({
-        id: `path:${p.insert}`,
-        label: p.label,
-        insert: p.insert,
-        detail: p.kind === "dir" ? "folder" : "file",
-        kind: "path",
-        score: (p.kind === "dir" ? 85 : 80) + (tok && p.label.toLowerCase().startsWith(tok.toLowerCase()) ? 15 : 0),
-      });
+      const base = (p.kind === "dir" ? 85 : 80) + (tok && p.label.toLowerCase().startsWith(tok.toLowerCase()) ? 15 : 0);
+      const forms: { form: PathForm; insert: string; bonus: number }[] = [];
+      if (ctx.openQuote) {
+        forms.push({ form: "quoted", insert: quoteForShell(p.insert, shell, ctx.openQuote), bonus: 0 });
+      } else if (!needsQuoting(p.insert, shell)) {
+        forms.push({ form: "plain", insert: p.insert, bonus: 0 });
+      } else {
+        if (shell === "posix" && canEscape(p.insert)) forms.push({ form: "escaped", insert: escapePosix(p.insert), bonus: 0 });
+        forms.push({ form: "quoted", insert: quoteForShell(p.insert, shell), bonus: -0.5 });
+      }
+      for (const f of forms) {
+        add({
+          id: `path:${f.form}:${p.insert}`,
+          label: f.form === "plain" ? p.label : f.insert,
+          insert: f.insert,
+          detail: p.kind === "dir" ? "folder" : "file",
+          kind: "path",
+          score: base + f.bonus,
+          form: f.form,
+        });
+      }
     }
 
     // 7. History matches for full line
@@ -261,8 +282,8 @@ export function ptyDeltaForSuggestion(ctx: CommandContext, s: Suggestion): strin
     return "\x7f".repeat(ctx.line.length) + s.insert;
   }
   const fullInsert = s.insert + trail;
-  if (ctx.currentToken && fullInsert.startsWith(ctx.currentToken) && ctx.rawTokenLength === ctx.currentToken.length) {
-    return fullInsert.slice(ctx.currentToken.length);
+  if (ctx.rawToken && fullInsert.startsWith(ctx.rawToken)) {
+    return fullInsert.slice(ctx.rawToken.length);
   }
   return "\x7f".repeat(ctx.rawTokenLength) + fullInsert;
 }

@@ -7,6 +7,10 @@ tags: [plan, progress]
 
 # Progress
 
+## FG-009: names with spaces in autocomplete, split-path hint (2026-12-15)
+
+- Autocomplete offers a name with a space or special character escaped and quoted (zsh, bash) or quoted only (PowerShell, Command Prompt), completes inside an opened quote and after `\ `; a failed `cd KS Project` shows the quoted command (Tab inserts it, Esc dismisses; never run). Checked by `shared/test/{completer,cmdLexer,spaceFix}.test.ts`, `complete.rs` and the self-test. Not yet checked on Windows hardware.
+
 ## AST-055 review fixes: `fg-checks.ps1` DEV-only, recipe names (2026-12-15)
 
 - `scripts/windows/fg-checks.ps1` (`FG-008`) is DEV-only: needs `-Setup` (`ks-forge-dev-*-windows-x64-setup.exe`) or `-Exe` equal to `%LOCALAPPDATA%\KS Forge DEV\ks-forge.exe`, checks ProductName `KS Forge DEV` and the `KSForgeDev` Explorer entry, stops only a process whose exact path is that exe, and no longer copies, deletes or restores production data: it hashes `%APPDATA%\com.ks.forge` and `%LOCALAPPDATA%\com.ks.forge` before and after and FAILs on a change. AST-008 status contract unchanged.

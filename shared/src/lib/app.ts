@@ -41,6 +41,8 @@ import {
   type SavedWorkspace,
   type Workflow,
 } from "./workflows.ts";
+import { shellKindForProfile } from "./shellQuote.ts";
+import { fixSplitPathCommand, splitPathLookupWords } from "./spaceFix.ts";
 import { buildCompletions, pathHintForContext, ptyDeltaForSuggestion, type Suggestion } from "./completer.ts";
 import { parseCommandContext, type CommandContext } from "./cmdLexer.ts";
 
@@ -95,6 +97,13 @@ export interface AutocompleteState {
   popupOpen: boolean;
 }
 
+/** Offered after a command failed because an unquoted path with spaces was split into words. */
+export interface FixHint {
+  paneId: string;
+  original: string;
+  fixed: string;
+}
+
 export interface PreviewTarget {
   path: string;
   line?: number;
@@ -126,6 +135,7 @@ export interface State {
   menu: Menu | null;
   renaming: string | null;
   toast: string | null;
+  fixHint: FixHint | null;
   fontDelta: number;
   revision: number;
   // Project Folder Tree & Preview
@@ -211,6 +221,7 @@ export class App {
       menu: null,
       renaming: null,
       toast: null,
+      fixHint: null,
       fontDelta: 0,
       revision: 0,
       sidebarOpen: false,
@@ -511,6 +522,7 @@ export class App {
           this.gitRefsCache.delete(cmdCwd);
         }
         void this.commandFinished(session, ms, code);
+        if (code !== 0 && command) void this.offerSplitPathFix(id, command, cmdCwd, shell);
       },
       userInput: (data) => this.maybeBroadcastInput(id, data),
       promptInputChanged: (line) => this.onPromptInputChanged(id, line),
@@ -1043,6 +1055,7 @@ export class App {
 
   private onPromptInputChanged(paneId: string, line: string): void {
     if (paneId !== this.tab?.active) return;
+    if (line && this.state.fixHint) this.set({ fixHint: null });
     const s = this.state.settings;
     if (!s.autocompleteEnabled || (!s.autocompleteGhost && !s.autocompletePopup)) {
       if (this.state.autocomplete.line) this.set({ autocomplete: EMPTY_AC });
@@ -1091,6 +1104,7 @@ export class App {
       pathCandidates: paths,
       pathCommands: this.pathCommandsCache,
       sshHosts: this.state.sshHosts,
+      shell: shellKindForProfile(session.profile.id),
     });
     const st = this.state.settings;
     const atEnd = session.isCursorAtEndOfInput();
@@ -1107,6 +1121,30 @@ export class App {
         popupOpen: showPopup,
       },
     });
+  }
+
+  /** After a failed command: if joining its words names an existing file or folder, offer the quoted command. */
+  private async offerSplitPathFix(paneId: string, command: string, cwd: string, profileId: string): Promise<void> {
+    const lookups = splitPathLookupWords(command);
+    if (lookups.length === 0 || !cwd) return;
+    const found = await Promise.all(lookups.map((w) => api.completePaths(cwd, w, false, 200).catch(() => [])));
+    const entries = found.flat().map((c) => c.label.replace(/[\\/]$/, ""));
+    const fixed = fixSplitPathCommand(command, entries, shellKindForProfile(profileId));
+    if (fixed && fixed !== command) this.set({ fixHint: { paneId, original: command, fixed } });
+  }
+
+  dismissFixHint(): void {
+    if (this.state.fixHint) this.set({ fixHint: null });
+  }
+
+  /** Types the corrected command into the prompt (never runs it); the user presses Enter. */
+  acceptFixHint(): boolean {
+    const hint = this.state.fixHint;
+    const session = hint ? this.sessions.get(hint.paneId) : undefined;
+    if (!hint || !session) return false;
+    this.set({ fixHint: null });
+    session.typeText(hint.fixed);
+    return true;
   }
 
   private async cachedGitRefs(cwd: string): Promise<GitRefs | null> {
@@ -1150,6 +1188,18 @@ export class App {
   }
 
   private handleAutocompleteKey(paneId: string, e: KeyboardEvent): boolean {
+    const hint = this.state.fixHint;
+    if (hint && hint.paneId === paneId && this.state.overlay === "none") {
+      if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        return this.acceptFixHint();
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        this.dismissFixHint();
+        return true;
+      }
+    }
     const ac = this.state.autocomplete;
     if (ac.paneId !== paneId || this.state.overlay !== "none") return false;
     const session = this.sessions.get(paneId);

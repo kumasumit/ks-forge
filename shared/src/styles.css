@@ -164,6 +164,8 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); background: va
 .ac-kind.kind-history { color: var(--accent); }
 .ac-label { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
 .ac-detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-size: 11px; }
+.ac-fix { position: absolute; pointer-events: auto; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 5px 9px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 8px 24px rgb(0 0 0 / 0.36); font-size: 12px; }
+.ac-fix-btn { border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--fg); border-radius: 5px; padding: 2px 7px; font-size: 12px; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
 .ac-foot { display: flex; justify-content: space-between; gap: 8px; padding: 4px 9px; font-size: 10.5px; border-top: 1px solid var(--line); background: var(--chrome); }
 
 /* Rich Multi-line Command Composer */

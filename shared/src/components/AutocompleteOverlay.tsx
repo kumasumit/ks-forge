@@ -13,18 +13,19 @@ export function AutocompleteOverlay({ session }: { session: Session }) {
   const s = useApp();
   const ac = s.autocomplete;
   const active = ac.paneId === session.id && s.overlay === "none" && (!!ac.ghostSuffix || (ac.popupOpen && ac.items.length > 0));
+  const hint = s.fixHint && s.fixHint.paneId === session.id && s.overlay === "none" ? s.fixHint : null;
   const [rect, setRect] = useState<CursorRect | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
-    if (!active) {
+    if (!active && !hint) {
       setRect(null);
       return;
     }
     setRect(session.getCursorRect());
-  }, [active, ac.line, ac.ghostSuffix, ac.items.length, s.revision, session]);
+  }, [active, hint, ac.line, ac.ghostSuffix, ac.items.length, s.revision, session]);
 
-  if (!active || !rect) return null;
+  if ((!active && !hint) || !rect) return null;
 
   const font = fontStack(s.settings.fontFamily, s.platform);
   const hostEl = hostRef.current?.parentElement;
@@ -36,8 +37,19 @@ export function AutocompleteOverlay({ session }: { session: Session }) {
   const placeAbove = spaceBelow < 210 && rect.top > 210;
   const popupTop = placeAbove ? Math.max(8, rect.top - Math.min(240, ac.items.length * 30 + 28)) : rect.top + rect.cellHeight + 4;
 
+  const formTag = (form?: string) => (form === "escaped" ? t("ac.formEscaped") : form === "quoted" ? t("ac.formQuoted") : "");
+
   return (
     <div ref={hostRef} className="ac-layer" aria-live="polite">
+      {hint && !active && (
+        <div className="ac-fix" role="status" style={{ left: `${popupLeft}px`, top: `${rect.top + rect.cellHeight + 4}px`, maxWidth: `${hostW - 16}px` }}>
+          <span className="muted">{t("ac.fixHint")}</span>
+          <button type="button" className="ac-fix-btn mono" onMouseDown={(e) => e.preventDefault()} onClick={() => app.acceptFixHint()}>
+            {hint.fixed}
+          </button>
+          <span className="muted">Tab {t("ac.fixAccept")} · Esc {t("common.close")}</span>
+        </div>
+      )}
       {ac.ghostSuffix && (
         <span
           className="ac-ghost"
@@ -71,7 +83,7 @@ export function AutocompleteOverlay({ session }: { session: Session }) {
             >
               <span className={`ac-kind kind-${item.kind}`}>{item.kind}</span>
               <span className="ac-label mono">{item.label}</span>
-              <span className="ac-detail muted">{item.detail}</span>
+              <span className="ac-detail muted">{formTag(item.form) || item.detail}</span>
             </button>
           ))}
           <div className="ac-foot muted">

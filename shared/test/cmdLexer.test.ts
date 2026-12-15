@@ -24,3 +24,17 @@ test("parseCommandContext identifies commands, subcommands, flags, pipes and env
   assert.equal(c4.command, "cd");
   assert.equal(c4.currentToken, "./sr");
 });
+
+// issue: FG-009
+test("FG-009 lexer keeps escaped spaces and open quotes inside one token", () => {
+  const esc = parseCommandContext("cd KS\\ Pro");
+  assert.equal(esc.currentToken, "KS Pro");
+  assert.equal(esc.rawToken, "KS\\ Pro");
+  assert.equal(esc.afterSpace, false);
+  const q = parseCommandContext('cd "KS Pro');
+  assert.equal(q.currentToken, "KS Pro");
+  assert.equal(q.openQuote, '"');
+  assert.equal(parseCommandContext("cd KS\\ ").afterSpace, false);
+  assert.equal(parseCommandContext("cd KS ").afterSpace, true);
+  assert.equal(parseCommandContext("cd C:\\Users\\me").currentToken, "C:\\Users\\me");
+});

@@ -11,6 +11,8 @@ import { clampWindowBounds, parseLayout } from "./layoutStore.ts";
 import { extractDiagnosticLinks, resolveDiagnosticPath } from "./diagnostics.ts";
 import { failingBlockCommand, shellCheckCommand, sleeperCommand } from "./selftestCommands.ts";
 import { webglPool } from "./webglPool.ts";
+import { buildCompletions } from "./completer.ts";
+import { fixSplitPathCommand } from "./spaceFix.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -181,6 +183,19 @@ export async function runSelfTest(): Promise<void> {
     await api.historyRecord("echo ksforge-hist-check", cwd, 0, 12, "zsh", 1000);
     const histHits = await api.historyQuery("echo ksforge-hist", cwd, 5, true);
     if (!histHits.some((h) => h.command === "echo ksforge-hist-check")) throw new Error("history query missed recorded command");
+    // FG-009: a folder name with a space completes in both shell forms, and a split `cd` is repaired.
+    const spaced = buildCompletions({
+      line: "cd KS",
+      history: [],
+      gitRefs: null,
+      recipes: [],
+      pathCandidates: [{ label: "KS Project/", insert: "KS Project/", kind: "dir" }],
+      pathCommands: [],
+      sshHosts: [],
+      shell: "posix",
+    }).items.map((i) => i.insert);
+    if (spaced.join("|") !== 'KS\\ Project/|"KS Project"/') throw new Error(`space completion wrong: ${spaced.join("|")}`);
+    if (fixSplitPathCommand("cd KS Project", ["KS Project"], "posix") !== 'cd "KS Project"') throw new Error("split path fix wrong");
     step("tree, workflows and autocomplete ok");
 
     // 11. Command blocks: capture, auto-fold threshold, Copy/Collapse/Expand, error anchor jump,

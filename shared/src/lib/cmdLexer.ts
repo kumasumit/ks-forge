@@ -21,6 +21,10 @@ export interface CommandContext {
   currentToken: string;
   /** Character length of `currentToken` in raw input (for safe PTY replacement). */
   rawTokenLength: number;
+  /** The current token exactly as typed (quotes and backslashes included). */
+  rawToken: string;
+  /** Quote character still open at the cursor inside the current token, or "". */
+  openQuote: "" | '"' | "'";
   /** Whether the cursor sits right after whitespace (starting a new token). */
   afterSpace: boolean;
   slot: CursorSlot;
@@ -52,16 +56,27 @@ function lastSegment(line: string): string {
 interface RawToken {
   value: string;
   rawLen: number;
+  raw: string;
+  openQuote: "" | '"' | "'";
 }
+
+/** Characters a backslash escapes outside quotes (Windows paths such as `C:\Users` are left alone). */
+const ESCAPABLE = /[\s"'()&;|<>$`#!*?[\]{}~]/;
 
 function tokenizeSegment(seg: string): { tokens: RawToken[]; afterSpace: boolean } {
   const tokens: RawToken[] = [];
   let cur = "";
   let rawLen = 0;
+  let rawStart = 0;
   let quote: string | null = null;
   let inTok = false;
+  let afterSpace = false;
+  const push = (end: number) => {
+    tokens.push({ value: cur, rawLen, raw: seg.slice(rawStart, end), openQuote: (quote ?? "") as RawToken["openQuote"] });
+  };
   for (let i = 0; i < seg.length; i++) {
     const c = seg[i];
+    if (!quote && !/\s/.test(c)) afterSpace = false;
     if (quote) {
       rawLen++;
       if (c === quote) quote = null;
@@ -70,25 +85,32 @@ function tokenizeSegment(seg: string): { tokens: RawToken[]; afterSpace: boolean
         rawLen++;
       } else cur += c;
     } else if (c === "'" || c === '"') {
+      if (!inTok) rawStart = i;
       quote = c;
       inTok = true;
       rawLen++;
     } else if (/\s/.test(c)) {
       if (inTok) {
-        tokens.push({ value: cur, rawLen });
+        push(i);
         cur = "";
         rawLen = 0;
         inTok = false;
       }
+      afterSpace = true;
+    } else if (c === "\\" && i + 1 < seg.length && ESCAPABLE.test(seg[i + 1])) {
+      if (!inTok) rawStart = i;
+      cur += seg[++i];
+      rawLen += 2;
+      inTok = true;
     } else {
+      if (!inTok) rawStart = i;
       cur += c;
       rawLen++;
       inTok = true;
     }
   }
-  if (inTok) tokens.push({ value: cur, rawLen });
-  const afterSpace = seg.length > 0 && /\s$/.test(seg) && !quote;
-  return { tokens, afterSpace };
+  if (inTok) push(seg.length);
+  return { tokens, afterSpace: seg.length > 0 && afterSpace && !quote };
 }
 
 /** Parses `line` (prompt input up to cursor) into a structured `CommandContext`. */
@@ -110,7 +132,8 @@ export function parseCommandContext(line: string): CommandContext {
   }
 
   const rest = tokens.slice(idx);
-  const current = afterSpace ? { value: "", rawLen: 0 } : (rest[rest.length - 1] ?? { value: "", rawLen: 0 });
+  const EMPTY_TOKEN: RawToken = { value: "", rawLen: 0, raw: "", openQuote: "" };
+  const current = afterSpace ? EMPTY_TOKEN : (rest[rest.length - 1] ?? EMPTY_TOKEN);
   const before = afterSpace ? rest : rest.slice(0, -1);
 
   if (before.length === 0) {
@@ -123,6 +146,8 @@ export function parseCommandContext(line: string): CommandContext {
       prevFlag: "",
       currentToken: current.value,
       rawTokenLength: current.rawLen,
+      rawToken: current.raw,
+      openQuote: current.openQuote,
       afterSpace,
       slot: "command",
     };
@@ -158,6 +183,8 @@ export function parseCommandContext(line: string): CommandContext {
     prevFlag,
     currentToken: current.value,
     rawTokenLength: current.rawLen,
+    rawToken: current.raw,
+    openQuote: current.openQuote,
     afterSpace,
     slot,
   };

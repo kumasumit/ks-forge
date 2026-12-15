@@ -11,6 +11,7 @@ Prefix: `FG` ([Issue tracking](https://github.com/kumasumit/ks-suite/blob/main/s
 
 | ID | Found | Platform | Issue | Status | Fixed in | Test |
 |---|---|---|---|---|---|---|
+| FG-009 | 2026-12-15 07:45 | Desktop | `cd KS Project` failed in zsh (`cd: string not in pwd: KS`): autocomplete inserted file and folder names with spaces unquoted, could not continue a name typed with `\ ` or an opening quote, and nothing helped after the split command failed | fixed | dev | shared/test/completer.test.ts, shared/test/cmdLexer.test.ts, shared/test/spaceFix.test.ts, shared/src-tauri/src/complete.rs (`// issue: FG-009`) |
 | FG-008 | 2026-12-15 00:05 | Windows (`AST-055`) | `fg-checks.ps1` fell back to the production KS Forge, force-killed it by path and copied, deleted and restored the production data folders (a failed restore lost the only backup) | fixed | dev | scripts/test/fg-checks-dev-only.test.mjs (`// issue: FG-008`) |
 | FG-007 | 2026-12-15 00:05 | Desktop (`AST-055`) | Cargo binary and just recipe names used the Unicode-aware alphanumeric check, and an npm script or target could start with `@` | fixed | dev | shared/src-tauri/tests/recipes.rs (`// issue: FG-007`) |
 | FG-006 | 2026-12-14 21:38 | Desktop (`AST-055`) | `recipes.rs` formatted arbitrary `package.json` script keys directly into recipe commands without rejecting shell metacharacters, and no AST-008 Windows check producer existed | fixed | dev | shared/src-tauri/tests/recipes.rs (`// issue: FG-006`), scripts/windows/fg-checks.ps1 |
