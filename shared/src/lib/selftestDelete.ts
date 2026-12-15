@@ -337,7 +337,9 @@ async function profileFlow(ctx: Ctx, profile: string, full: boolean): Promise<vo
     await until("typed delete in prompt (on)", () => s.getPromptInput() === typedLine);
     const blocksTyped = s.blocks.length;
     await enterAndConfirm(s);
-    if (confirmNow()?.plan?.name !== n.typedOn) fail("the typed delete's confirmation names another folder");
+    const typed = confirmNow();
+    if (typed?.mode !== "resolved") fail(`the typed delete's confirmation could not name the folder: ${typed?.reason}, rest "${typed?.rest}", cwd ${typed?.cwd}, cursor at end ${s.isCursorAtEndOfInput()}`);
+    if (typed.plan?.name !== n.typedOn) fail(`the typed delete's confirmation names another folder: ${typed.plan?.name}`);
     dialogButtons()[0].click();
     await until("typed Cancel closes", () => !app.state.deleteConfirm);
     await noteNothingRan(s, blocksTyped, typedLine, rel(n.typedOn), "typed delete, setting on");
