@@ -83,6 +83,11 @@ function Row({ label, hint, children, htmlFor }: { label: string; hint?: string;
   );
 }
 
+/** Windows: Command Prompt has no shell integration, so these features are not offered there (FG-024). */
+function withCommandPromptNote(hint: string, platform: string): string {
+  return platform === "windows" ? `${hint} ${t("settings.commandPromptNote")}` : hint;
+}
+
 function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
   return <button role="switch" aria-checked={checked} aria-label={label} className={"switch" + (checked ? " on" : "")} onClick={() => onChange(!checked)} />;
 }
@@ -147,7 +152,7 @@ function General() {
           </div>
         </div>
       )}
-      <Row label={t("settings.confirmTypedDeletes")} hint={t("settings.confirmTypedDeletesHint")}>
+      <Row label={t("settings.confirmTypedDeletes")} hint={withCommandPromptNote(t("settings.confirmTypedDeletesHint"), platform)}>
         <Switch label={t("settings.confirmTypedDeletes")} checked={s.confirmTypedDeletes} onChange={(v) => set({ confirmTypedDeletes: v })} />
       </Row>
       <Row label={t("settings.confirmPaste")} hint={t("settings.confirmPasteHint")}>
@@ -587,7 +592,7 @@ function Updates() {
 }
 
 function Productivity() {
-  const { settings: s, userWorkflows } = useApp();
+  const { settings: s, platform, userWorkflows } = useApp();
   const wfFile = useRef<HTMLInputElement>(null);
 
   const importWorkflows = async (f: File) => {
@@ -603,7 +608,7 @@ function Productivity() {
   return (
     <section>
       <h3>{t("settings.autocomplete")}</h3>
-      <Row label={t("settings.autocompleteEnabled")} hint={t("settings.autocompleteEnabledHint")}>
+      <Row label={t("settings.autocompleteEnabled")} hint={withCommandPromptNote(t("settings.autocompleteEnabledHint"), platform)}>
         <Switch label={t("settings.autocompleteEnabled")} checked={s.autocompleteEnabled} onChange={(v) => set({ autocompleteEnabled: v })} />
       </Row>
       <Row label={t("settings.autocompleteGhost")}>

@@ -370,6 +370,7 @@
   "delete.doneRecycle": "{name} moved to the Recycle Bin.",
   "settings.confirmTypedDeletes": "Also confirm deletes I type",
   "settings.confirmTypedDeletesHint": "Ask before running a typed rm -r, rmdir, del, rd or Remove-Item on a folder. Deletes that KS Forge suggests are always confirmed.",
+  "settings.commandPromptNote": "In Command Prompt, KS Forge cannot show the autocomplete list, fix-it suggestions or the delete confirmation. Use PowerShell for these.",
   "fix.keep": "Keep as typed",
   "fix.deleteFolder": "Deletes the folder {name} and everything in it",
   "fix.deleteFile": "Deletes the file {name}",

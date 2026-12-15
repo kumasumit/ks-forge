@@ -11,9 +11,9 @@ tags: [plan, progress]
 
 - **Windows laptop (real Windows 11, Windows PowerShell 5.1):** `fg-checks.ps1` 0 failed: silent install beside the released app, self-test PASS (delete flow with the real Recycle Bin, Hindi and light theme, narrow pane), released app's data unchanged. The first try on `e3709e4` found FG-025.
 - **GitHub:** the Release rehearsal's Windows job (PowerShell 7 and Windows PowerShell) and Mac job passed. Nothing published.
-- **Found by the self-test on Windows and fixed:** FG-022 raw `\\?\` path, FG-023 blanks after erased text, FG-025 long command cut off. **Open:** FG-024, Command Prompt has no shell integration, so no delete confirmation there and Settings does not say so (owner to choose).
+- **Found by the self-test on Windows and fixed:** FG-022 raw `\\?\` path, FG-023 blanks after erased text, FG-025 long command cut off. **Open:** FG-024, Command Prompt has no shell integration, so no delete confirmation there (later the same day: Settings says so on Windows, owner choice).
 - **Not checked:** Move to Recycle Bin for network and WSL folders (the path conversion is in place, not run on a real one); PowerShell 7 on the laptop (not installed there); a Mac build signed with the suite certificate (no certificate yet).
-- **Before the 0.5.0 release:** certificate and two secrets (owner, [Mac signing](mac-signing.md)), the two-build Full Disk Access check, Hindi review (owner), FG-024 choice (owner), release approval (owner).
+- **Before the 0.5.0 release:** done by the owner: certificate and two secrets ([Mac signing](mac-signing.md)), Hindi review (two texts changed), FG-024 choice. Left: the two-build Full Disk Access check, release approval (owner).
 
 ## FG-018 to FG-021: the self-test proves the delete flow in the real app (2026-12-16, local macOS DEV build, ks-utility v0.31.2)
 
