@@ -7,6 +7,14 @@ tags: [plan, progress]
 
 # Progress
 
+## Local Mac DEV build of 0.5.0 from `3d45564` (2026-12-16; local build, NOT CI's: the CI `mac` job for run 49631697744 never ran)
+
+Built locally like the `mac` job (DEV config, `set-version v0.5.0`, ad hoc signature, files restored), `check-bundle.sh` and `verify-signed.sh` (ad hoc) OK, installed with `install-dev-mac.sh` to `~/Applications/aiDevTest/` (bundle `com.ks.forge.dev`, data `com.ks.forge.dev`, separate from `com.ks.forge`; released app untouched).
+
+- **PASS:** build; check-bundle (5 keys, en and hi); ad hoc sign and verify; DEV identity and data folder; `node scripts/selftest.mjs` (includes FG-010 "two panes fill the content area"); `npm test` (104 pass, 1 skipped), `test:lang`, `cargo test delete` (unit level: fix-it rows, Cancel/trash/guard logic, paste gate, typed-delete setting, popup width, privacy text); the OS call `trashItemAtURL` moves a TEST folder to the Trash (run separately in Swift, not through the app).
+- **FAIL:** none seen.
+- **NOT RUN (in the running app):** drop-down with "Keep as typed" first in the window, confirmation opens with Cancel focused, Cancel runs nothing, the app's Move to Trash button, Delete permanently, refused paste message in the window, "Also confirm deletes I type" in the Settings window, popup in a narrow pane, Hindi and light theme visual check, zsh and bash in the window. Reason: the WebView is not painted in the background and computer-use clicks on the DEV window were refused ("user interrupt"); no focus was taken. No in-app test hook covers these.
+
 ## FG-011 to FG-015: fix-it drop-down, delete confirmation, macOS folder help, autocomplete fixes (2026-12-15, branch `feat/fg-delete-confirm-folder-help`)
 
 - **Built (owner decisions D50, D51, D52 without signing):** drop-down of every reading for `grep` and delete commands (FG-011); delete confirmation with Cancel / Move to Trash (Recycle Bin) / Delete permanently, bounded counting, setting `confirmTypedDeletes` (FG-012, `delete.rs`, `deleteCommand.ts`, `deleteReview.ts`); macOS purpose strings (en, hi), privacy bar, one-time Full Disk Access tip (FG-013); PowerShell row tag and `\` separator (FG-014); popup fits narrow panes (FG-015).
