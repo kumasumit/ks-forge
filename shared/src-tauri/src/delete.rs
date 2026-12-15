@@ -97,6 +97,11 @@ pub fn is_protected(path: &Path, home: &Path) -> bool {
     path == home || home.starts_with(path)
 }
 
+/// The path as the confirmation shows it: `canonicalize` gives `\\?\C:\...` on Windows, which nobody types (FG-022).
+fn shown_path(path: &str, windows: bool) -> String {
+    if windows { crate::fs_tree::normalize_fs_path(path) } else { path.to_owned() }
+}
+
 /// The one path a target names, or why it cannot be named with certainty.
 pub fn resolve(cwd: &str, target: &str, home: &Path) -> Result<PathBuf, Msg> {
     if cwd.is_empty() || !Path::new(cwd).is_absolute() || !literal_target(target) {
@@ -172,7 +177,7 @@ pub fn plan(cwd: &str, target: &str, home: &Path, limits: Limits, can_trash: boo
     let (files, folders, truncated, first_files) = if kind == "dir" { count(&path, limits) } else { (1, 0, false, Vec::new()) };
     Ok(DeletePlan {
         name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-        path: path.to_string_lossy().into_owned(),
+        path: shown_path(&path.to_string_lossy(), cfg!(windows)),
         kind,
         files,
         folders,
@@ -197,6 +202,14 @@ pub fn trash_target(cwd: &str, target: &str, expect_kind: &str, home: &Path, tra
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    // issue: FG-022
+    #[test]
+    fn fg022_the_confirmation_shows_a_path_without_windows_raw_prefix() {
+        assert_eq!(shown_path(r"\\?\C:\Users\me\KS Project", true), r"C:\Users\me\KS Project");
+        assert_eq!(shown_path(r"\\?\UNC\wsl.localhost\Ubuntu\home\me\old", true), r"\\wsl.localhost\Ubuntu\home\me\old");
+        assert_eq!(shown_path("/Users/me/KS Project", false), "/Users/me/KS Project");
+    }
 
     fn temp(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("ksforge-delete-{tag}-{}", std::process::id()));

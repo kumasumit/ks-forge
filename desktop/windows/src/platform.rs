@@ -373,12 +373,8 @@ pub fn screen_reader_active() -> bool {
 pub fn trash_item(path: &std::path::Path) -> Result<(), crate::msg::Msg> {
     use windows::Win32::UI::Shell::{FO_DELETE, SHFILEOPSTRUCTW, SHFileOperationW};
     use windows::core::PCWSTR;
-    // The shell does not take the `\\?\` prefix that `canonicalize` adds.
-    let text = path.to_string_lossy();
-    let plain = match text.strip_prefix(r"\\?\") {
-        Some(rest) if !rest.starts_with("UNC\\") => rest.to_string(),
-        _ => text.to_string(),
-    };
+    // The shell does not take the `\\?\` and `\\?\UNC\` prefixes that `canonicalize` adds (FG-022).
+    let plain = crate::fs_tree::normalize_fs_path(&path.to_string_lossy());
     let mut from: Vec<u16> = plain.encode_utf16().collect();
     from.push(0);
     from.push(0); // the list ends with an extra NUL
