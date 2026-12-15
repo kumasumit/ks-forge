@@ -1,0 +1,160 @@
+// The gate in front of the PTY write for a pane that has a suggested delete typed into it (D51), as a
+// pure state machine. The invariant: once KS Forge has typed a suggested delete, NO input that would
+// make the shell run the line gets through without the confirmation, and when the state is unclear it
+// holds and asks. Every route that can run a line (Enter, Ctrl+J, Ctrl+M, Ctrl+O, a paste or typed text
+// holding a line break, broadcast input) ends in `write`, so the gate lives in one place.
+
+import { analyzeDeleteLine } from "./deleteCommand.ts";
+import { reviewDeleteLine } from "./deleteReview.ts";
+import type { ShellKind } from "./shellQuote.ts";
+
+/** How long a held Enter waits for the typed line to show up before KS Forge asks anyway. */
+export const ECHO_WAIT_MS = 700;
+
+/** Data that can make a shell run its line: CR, LF (also inside a paste) and Ctrl+O. */
+const RUNS_LINE = /[\r\n\x0f]/;
+
+export interface GuardContext {
+  /** What the prompt reads right now (`getPromptInput`; "" also when it cannot be read). */
+  reading: string;
+  atEnd: boolean;
+  /** At a prompt of the normal screen (not inside a program). */
+  atPrompt: boolean;
+  cwd: string;
+  shell: ShellKind;
+  /** Settings: "Also confirm deletes I type". */
+  typedOn: boolean;
+  now: number;
+}
+
+export type GuardAction =
+  /** Let the data through. */
+  | { kind: "allow" }
+  /** Drop it; a review or confirmation is already in front of the person. */
+  | { kind: "hold" }
+  /** Drop it; look at the line again when the echo arrives or the time is up (`tick`). */
+  | { kind: "wait" }
+  /** Drop it and review `line` now. `forced` names why it cannot be read (`unclear`, `echo`). */
+  | { kind: "review"; line: string; forced?: string };
+
+interface Armed {
+  inserted: string;
+  cwd: string;
+  /** The prompt has read exactly `inserted` at least once. */
+  seen: boolean;
+  /** A line break was held at this time while the line had not shown up yet. */
+  pendingSince: number | null;
+}
+
+export class DeleteGuard {
+  armed: Armed | null = null;
+  /** A review or its confirmation is open for this pane. */
+  busy = false;
+
+  arm(inserted: string, cwd: string): void {
+    this.armed = { inserted, cwd, seen: false, pendingSince: null };
+  }
+
+  /** The command started or ended, or a new prompt began: the suggestion is over. */
+  disarm(): void {
+    this.armed = null;
+  }
+
+  /** The prompt was read. A reading of "" never disarms (it also means "could not read"). */
+  lineRead(line: string): GuardAction {
+    const a = this.armed;
+    if (!a || line !== a.inserted) return { kind: "allow" };
+    a.seen = true;
+    if (a.pendingSince !== null) {
+      a.pendingSince = null;
+      return { kind: "review", line };
+    }
+    return { kind: "allow" };
+  }
+
+  /** Time passed: a held Enter that has waited long enough is reviewed as "unclear". */
+  tick(now: number): GuardAction {
+    const a = this.armed;
+    if (!a || a.pendingSince === null || now - a.pendingSince < ECHO_WAIT_MS) return { kind: "allow" };
+    a.pendingSince = null;
+    return { kind: "review", line: "", forced: "echo" };
+  }
+
+  write(data: string, c: GuardContext): GuardAction {
+    if (!RUNS_LINE.test(data)) return { kind: "allow" };
+    if (this.busy) return { kind: "hold" };
+    const a = this.armed;
+    if (a) {
+      if (!a.seen) {
+        if (c.reading === a.inserted) a.seen = true;
+        else {
+          a.pendingSince ??= c.now;
+          return { kind: "wait" };
+        }
+      }
+      const r = c.reading;
+      if (r === a.inserted) return { kind: "review", line: r };
+      if (r === "") return { kind: "review", line: r, forced: "unclear" };
+      if (analyzeDeleteLine(r, c.shell)) return { kind: "review", line: r };
+      // Another command was typed in its place: the suggestion is over.
+      this.armed = null;
+      return { kind: "allow" };
+    }
+    if (!c.typedOn || !c.atPrompt || !c.reading.trim()) return { kind: "allow" };
+    const quick = reviewDeleteLine({ line: c.reading, shell: c.shell, armed: null, typedOn: true, cwd: c.cwd, nested: false, atEnd: c.atEnd });
+    return quick.kind === "pass" ? { kind: "allow" } : { kind: "review", line: c.reading };
+  }
+}
+
+/** What a pane gives its gate: the prompt, the clock, a timer and the way to start a review. */
+export interface GateHost {
+  context(): Omit<GuardContext, "now">;
+  now(): number;
+  /** Runs `fn` once after `ms` (a held Enter waits for the echo this long). */
+  schedule(ms: number, fn: () => void): void;
+  /** Starts the review of `line`; it ends with `PaneGate.finishReview`. */
+  startReview(line: string, forced: string | null): void;
+}
+
+/**
+ * One pane's gate: `input` is called with everything about to be written to the shell and answers
+ * whether it may go through; `reading` is called whenever the prompt line was read. Everything the app
+ * does for the gate is a host callback, so the whole arm / hold / review / release flow is testable.
+ */
+export class PaneGate {
+  readonly guard = new DeleteGuard();
+
+  private readonly host: GateHost;
+
+  constructor(host: GateHost) {
+    this.host = host;
+  }
+
+  /** True when the data may go through to the shell. */
+  input(data: string): boolean {
+    return this.apply(this.guard.write(data, { ...this.host.context(), now: this.host.now() }));
+  }
+
+  reading(line: string): void {
+    this.apply(this.guard.lineRead(line));
+  }
+
+  /** The review ended without a confirmation left open (it released the line or nothing was asked). */
+  finishReview(): void {
+    this.guard.busy = false;
+  }
+
+  private apply(act: GuardAction): boolean {
+    if (act.kind === "allow") return true;
+    if (act.kind === "wait") {
+      this.host.schedule(ECHO_WAIT_MS + 30, () => {
+        this.reading(this.host.context().reading);
+        this.apply(this.guard.tick(this.host.now()));
+      });
+    } else if (act.kind === "review") {
+      this.guard.busy = true;
+      this.host.startReview(act.line, act.forced ?? null);
+    }
+    return false;
+  }
+}

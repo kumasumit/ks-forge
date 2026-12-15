@@ -3,9 +3,10 @@
 // several targets, command substitution, an operator, a `~`, an unknown flag or a nested shell makes
 // it "unresolved", and an unresolved delete is never described or sent to the Trash.
 
+import { commandIndex, segmentDeletes, wordOf, isDeleteWord } from "./commandWords.ts";
 import type { ShellKind } from "./shellQuote.ts";
 
-export type Unresolved = "variable" | "glob" | "several" | "none" | "operator" | "flag" | "tilde";
+export type Unresolved = "variable" | "glob" | "several" | "none" | "operator" | "flag" | "tilde" | "wrapped";
 
 export interface DeleteAnalysis {
   /** The delete command word (`rm`, `rmdir`, `del`, `rd`, `remove-item`). */
@@ -22,30 +23,40 @@ interface Token {
   /** Something the shell would expand or interpret. */
   variable: boolean;
   glob: boolean;
+  /** An unquoted `,` (PowerShell) or `,` `=` (cmd): the shell reads several arguments here. */
+  separator: boolean;
   /** Any part was quoted (so `*` is literal text). */
   quoted: boolean;
 }
 
-const DELETE_WORDS = new Set(["rm", "rmdir", "del", "rd", "remove-item"]);
-const PREFIX_WORDS = new Set(["sudo", "doas", "command", "builtin"]);
 
 /** Splits into tokens. `operator` is true when the line has `; | & < > ( )`, a comment or a line break outside quotes. */
-function tokenize(line: string, shell: ShellKind): { tokens: Token[]; operator: boolean } {
+export function tokenize(line: string, shell: ShellKind): { tokens: Token[]; segments: Token[][]; operator: boolean } {
   const tokens: Token[] = [];
+  const segments: Token[][] = [[]];
   let operator = false;
   let cur: Token | null = null;
   const push = () => {
-    if (cur) tokens.push(cur);
+    if (cur) {
+      tokens.push(cur);
+      segments[segments.length - 1].push(cur);
+    }
     cur = null;
   };
-  const ensure = (): Token => (cur ??= { value: "", variable: false, glob: false, quoted: false });
+  const split = () => {
+    push();
+    if (segments[segments.length - 1].length > 0) segments.push([]);
+  };
+  const ensure = (): Token => (cur ??= { value: "", variable: false, glob: false, separator: false, quoted: false });
   const escapeCh = shell === "posix" ? "\\" : shell === "powershell" ? "`" : "^";
   let i = 0;
   while (i < line.length) {
     const c = line[i];
     if (/\s/.test(c)) {
-      if (c === "\n" || c === "\r") operator = true;
-      push();
+      if (c === "\n" || c === "\r") {
+        operator = true;
+        split();
+      } else push();
       i++;
     } else if (c === "'" && shell !== "cmd") {
       const t = ensure();
@@ -85,26 +96,19 @@ function tokenize(line: string, shell: ShellKind): { tokens: Token[]; operator: 
       i += 2;
     } else if (/[;|&<>()]/.test(c) || (c === "#" && !cur)) {
       operator = true;
-      push();
+      split();
       i++;
     } else {
       const t = ensure();
       if (c === "$" || c === "`" || (shell === "cmd" && c === "%")) t.variable = true;
       if (/[*?[\]{}]/.test(c)) t.glob = true;
+      if ((shell === "powershell" && c === ",") || (shell === "cmd" && (c === "," || c === "="))) t.separator = true;
       t.value += c;
       i++;
     }
   }
   push();
-  return { tokens, operator };
-}
-
-function wordOf(raw: string): string {
-  return raw.replace(/^.*[\\/]/, "").replace(/\.exe$/i, "").toLowerCase();
-}
-
-function isDeleteWord(raw: string): boolean {
-  return DELETE_WORDS.has(wordOf(raw));
+  return { tokens, segments: segments.filter((x) => x.length > 0), operator };
 }
 
 const POSIX_FLAG = /^-[rRfvdIiP]+$|^--(recursive|force|verbose|dir|preserve-root)$/;
@@ -118,15 +122,17 @@ const PS_FLAG = /^-(r|re|rec|recu|recur|recurs|recurse|fo|for|forc|force|verbose
  * (the safe side for a question).
  */
 export function analyzeDeleteLine(line: string, shell: ShellKind): DeleteAnalysis | null {
-  const { tokens, operator } = tokenize(line, shell);
+  const { tokens, segments, operator } = tokenize(line, shell);
   if (operator) {
-    const hit = tokens.find((t) => isDeleteWord(t.value));
-    return hit ? { word: wordOf(hit.value), recursive: true, target: null, reason: "operator" } : null;
+    const hit = segments.find((sg) => segmentDeletes(sg.map((t) => t.value)));
+    return hit ? { word: wordOf(hit[commandIndex(hit.map((t) => t.value))].value), recursive: true, target: null, reason: "operator" } : null;
   }
-  let i = 0;
-  while (i < tokens.length - 1 && (PREFIX_WORDS.has(tokens[i].value) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i].value))) i++;
+  const values = tokens.map((t) => t.value);
+  if (!segmentDeletes(values)) return null;
+  const i = commandIndex(values);
   const first = tokens[i];
-  if (!first || !isDeleteWord(first.value)) return null;
+  // `xargs rm`, `find -exec rm`: the delete is handed on, so what it deletes is not known here.
+  if (!isDeleteWord(first.value)) return { word: wordOf(first.value), recursive: true, target: null, reason: "wrapped" };
   const word = wordOf(first.value);
   let recursive = word === "rmdir" || word === "rd";
   let unknownFlag = false;
@@ -160,6 +166,7 @@ export function analyzeDeleteLine(line: string, shell: ShellKind): DeleteAnalysi
   if (unknownFlag) reason = "flag";
   else if (targets.length === 0) reason = "none";
   else if (targets.length > 1) reason = "several";
+  else if (targets[0].separator) reason = "several";
   else if (targets[0].variable) reason = "variable";
   else if (targets[0].glob) reason = "glob";
   else if (targets[0].value.startsWith("~")) reason = "tilde";

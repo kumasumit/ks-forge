@@ -259,11 +259,11 @@ async fn delete_plan(app: State<'_, App>, cwd: String, target: String) -> Result
         .map_err(|e| msg!("error.deleteFailed", detail = e))?
 }
 
-/// Moves the confirmed target to the Trash or Recycle Bin, or deletes it permanently.
+/// Moves the confirmed target to the Trash or Recycle Bin. KS Forge has no delete of its own.
 #[tauri::command]
-async fn delete_run(app: State<'_, App>, cwd: String, target: String, kind: String, mode: delete::Mode) -> Result<(), Msg> {
+async fn delete_trash(app: State<'_, App>, cwd: String, target: String, kind: String) -> Result<(), Msg> {
     let home = app.home.clone();
-    tauri::async_runtime::spawn_blocking(move || delete::run(&cwd, &target, &kind, mode, &home, platform::trash_item))
+    tauri::async_runtime::spawn_blocking(move || delete::trash_target(&cwd, &target, &kind, &home, platform::trash_item))
         .await
         .map_err(|e| msg!("error.deleteFailed", detail = e))?
 }
@@ -789,7 +789,7 @@ pub fn run() {
             reveal_in_file_manager,
             open_privacy_settings,
             delete_plan,
-            delete_run,
+            delete_trash,
             tree_find_root,
             tree_list_dir,
             tree_search_files,

@@ -241,7 +241,7 @@ export const api = {
   historyImportShells: () => invoke<number>("history_import_shells"),
   openPrivacySettings: () => invoke<void>("open_privacy_settings"),
   deletePlan: (cwd: string, target: string) => invoke<DeletePlan>("delete_plan", { cwd, target }),
-  deleteRun: (cwd: string, target: string, kind: string, mode: "trash" | "permanent") => invoke<void>("delete_run", { cwd, target, kind, mode }),
+  deleteTrash: (cwd: string, target: string, kind: string) => invoke<void>("delete_trash", { cwd, target, kind }),
   completePaths: (cwd: string, partial: string, dirsOnly = false, limit = 80) =>
     invoke<PathCandidate[]>("complete_paths", { cwd, partial, dirsOnly, limit }),
   completeCommands: () => invoke<string[]>("complete_commands"),

@@ -1,6 +1,6 @@
-//! Deleting a folder or file that the delete confirmation names (D51): resolving the one target,
-//! counting what is inside (bounded, never through a symlink), moving it to the Trash or Recycle Bin,
-//! or deleting it permanently.
+//! The delete confirmation's Rust side (D51): resolving the one target, counting what is inside
+//! (bounded, never through a symlink) and moving it to the Trash or Recycle Bin. KS Forge has no
+//! permanent delete of its own: "Delete permanently" lets the shell run the person's command.
 //!
 //! Safety rules, kept here so one place holds them:
 //! - the target is one literal name (the interface refuses variables, globs, several targets and the
@@ -9,14 +9,14 @@
 //! - the user's home folder, its parents, a drive or file system root and the folders directly under a
 //!   root are never deleted, whatever the confirmation says;
 //! - "Move to Trash" calls the system's own facility (`platform::trash_item`); if that fails the
-//!   error is returned. It never turns into a permanent delete;
+//!   error is returned. Nothing in this module removes a file or folder in any other way;
 //! - counting stops at `MAX_ENTRIES` entries or `MAX_MILLIS` milliseconds and then says it was cut short.
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::msg;
 use crate::msg::Msg;
@@ -57,13 +57,6 @@ pub struct DeletePlan {
     pub first_files: Vec<String>,
     /// Whether this system can move it to the Trash (never a permanent delete in disguise).
     pub can_trash: bool,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum Mode {
-    Trash,
-    Permanent,
 }
 
 /// Moves one path to the Trash or Recycle Bin. A function, so tests can stand in for the system.
@@ -189,25 +182,15 @@ pub fn plan(cwd: &str, target: &str, home: &Path, limits: Limits, can_trash: boo
     })
 }
 
-/// Deletes what `plan` described, after checking it is still the same kind of thing. `Trash` goes
+/// Moves what `plan` described to the Trash, after checking it is still the same kind of thing. It goes
 /// only through `trash`; if that fails the error is returned and nothing else is tried.
-pub fn run(cwd: &str, target: &str, expect_kind: &str, mode: Mode, home: &Path, trash: TrashFn) -> Result<(), Msg> {
+pub fn trash_target(cwd: &str, target: &str, expect_kind: &str, home: &Path, trash: TrashFn) -> Result<(), Msg> {
     let path = resolve(cwd, target, home)?;
     let meta = fs::symlink_metadata(&path).map_err(|_| msg!("error.deleteNotFound", name = target))?;
     if kind_of(&meta) != expect_kind {
         return Err(msg!("error.deleteChanged", name = target));
     }
-    match mode {
-        Mode::Trash => trash(&path),
-        Mode::Permanent => {
-            let r = if meta.file_type().is_dir() {
-                fs::remove_dir_all(&path)
-            } else {
-                fs::remove_file(&path).or_else(|e| if cfg!(windows) && meta.file_type().is_symlink() { fs::remove_dir(&path) } else { Err(e) })
-            };
-            r.map_err(|e| msg!("error.deleteFailed", detail = e))
-        }
-    }
+    trash(&path)
 }
 
 #[cfg(test)]
@@ -235,9 +218,6 @@ mod tests {
     }
     fn failing_trash(_: &Path) -> Result<(), Msg> {
         Err(msg!("error.trashFailed", detail = "no trash"))
-    }
-    fn never_trash(_: &Path) -> Result<(), Msg> {
-        panic!("permanent delete must not use the Trash");
     }
 
     // issue: FG-012
@@ -300,8 +280,8 @@ mod tests {
         assert_eq!((l.kind, l.files), ("symlink", 1));
         // `link/` would make the shell act on the folder behind the link: refused.
         assert!(resolve(base.to_str().unwrap(), "proj/to-outside/", &home).is_err());
-        // Deleting the link permanently leaves what it points to.
-        run(base.to_str().unwrap(), "proj/to-outside", "symlink", Mode::Permanent, &home, never_trash).unwrap();
+        // Trashing the link takes the link only, never what it points to.
+        trash_target(base.to_str().unwrap(), "proj/to-outside", "symlink", &home, fake_trash).unwrap();
         assert!(!d.join("to-outside").exists() && fs::read_dir(&outside).unwrap().count() == 7);
         let _ = fs::remove_dir_all(&base);
     }
@@ -342,35 +322,33 @@ mod tests {
         fs::write(d.join("a.txt"), "x").unwrap();
         let cwd = base.to_str().unwrap();
         // A failing Trash leaves everything where it was.
-        let err = run(cwd, "KS Project", "dir", Mode::Trash, &home, failing_trash).unwrap_err();
+        let err = trash_target(cwd, "KS Project", "dir", &home, failing_trash).unwrap_err();
         assert_eq!(err.code, "error.trashFailed");
         assert!(d.join("a.txt").exists());
         // A working one is called once with the resolved path.
-        TRASHED.lock().unwrap().clear();
-        run(cwd, "KS Project", "dir", Mode::Trash, &home, fake_trash).unwrap();
-        assert_eq!(TRASHED.lock().unwrap().as_slice(), std::slice::from_ref(&d));
+        trash_target(cwd, "KS Project", "dir", &home, fake_trash).unwrap();
+        assert_eq!(TRASHED.lock().unwrap().iter().filter(|p| **p == d).count(), 1);
         assert!(!d.exists());
         let _ = fs::remove_dir_all(&base);
     }
 
     // issue: FG-012
     #[test]
-    fn fg012_permanent_delete_removes_only_the_named_folder_and_checks_the_kind() {
-        let base = temp("perm");
+    fn fg012_trash_checks_the_kind_and_refuses_protected_paths() {
+        let base = temp("kind");
         let home = fake_home(&base);
         let cwd = base.to_str().unwrap();
         fs::create_dir_all(base.join("gone/inner")).unwrap();
         fs::write(base.join("gone/inner/f"), "").unwrap();
-        fs::create_dir_all(base.join("stay")).unwrap();
-        fs::write(base.join("stay/f"), "").unwrap();
         // The target turned into something else since the confirmation was shown.
-        assert_eq!(run(cwd, "gone", "file", Mode::Permanent, &home, never_trash).unwrap_err().code, "error.deleteChanged");
-        assert!(base.join("gone").exists());
-        run(cwd, "gone", "dir", Mode::Permanent, &home, never_trash).unwrap();
-        assert!(!base.join("gone").exists());
-        assert!(base.join("stay/f").exists());
+        assert_eq!(trash_target(cwd, "gone", "file", &home, fake_trash).unwrap_err().code, "error.deleteChanged");
+        assert!(base.join("gone/inner/f").exists() && !TRASHED.lock().unwrap().contains(&base.join("gone")));
+        // The home folder and everything above it are never trashed, even when asked by name.
+        assert_eq!(trash_target(cwd, "home", "dir", &home, fake_trash).unwrap_err().code, "error.deleteProtected");
+        assert_eq!(trash_target(&home.to_string_lossy(), "..", "dir", &home, fake_trash).unwrap_err().code, "error.deleteProtected");
+        assert!(home.exists() && !TRASHED.lock().unwrap().iter().any(|p| p == &home || p == &base));
         // Already gone: an error, not a silent success.
-        assert!(run(cwd, "gone", "dir", Mode::Permanent, &home, never_trash).is_err());
+        assert!(trash_target(cwd, "missing", "dir", &home, fake_trash).is_err());
         let _ = fs::remove_dir_all(&base);
     }
 }

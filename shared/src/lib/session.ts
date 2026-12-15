@@ -37,6 +37,13 @@ export interface SessionEvents {
   error(e: unknown): void;
   /** A command ended (shell integration marks): command text, CWD, duration, exit status. */
   commandFinished(info: { command: string; cwd: string; ms: number; code: number; shell: string; privacyBlock?: boolean }): void;
+  /**
+   * Called with everything about to be written to the shell as input (keys, paste, typed text, broadcast).
+   * Return false to hold it back. The one place the delete confirmation guards (`deleteGuard.ts`).
+   */
+  guardWrite?(data: string): boolean;
+  /** OSC 133 A (a new prompt) or C (a command started). */
+  promptMark?(kind: "A" | "C"): void;
   /** Raw keyboard data was typed by the user in this pane (for Broadcast Input). */
   userInput?(data: string): void;
   /** Prompt input buffer changed (for Intelligent Autocomplete). */
@@ -185,7 +192,7 @@ export class Session implements WebglOwner {
       if (side !== (this.altSide === 2 ? "right" : this.altSide === 1 ? "left" : "")) return true;
       const ch = metaChar(e.code, e.shiftKey);
       if (!ch || this.ptyId === null) return true;
-      void api.write(this.ptyId, "\x1b" + ch);
+      this.write("\x1b" + ch);
       e.preventDefault();
       return false;
     });
@@ -194,6 +201,7 @@ export class Session implements WebglOwner {
         if (d === "\r") void this.restart();
         return;
       }
+      if (this.events.guardWrite && !this.events.guardWrite(d)) return;
       if (this.ptyId === null) this.pendingInput += d;
       else {
         api.write(this.ptyId, d).catch((e) => this.events.error(e));
@@ -755,6 +763,7 @@ export class Session implements WebglOwner {
     const [kind, arg] = data.split(";");
     const buf = this.term.buffer.active;
 
+    if (kind === "A" || kind === "C") this.events.promptMark?.(kind);
     if (kind === "A") {
       this.atPrompt = false;
       const m = this.term.registerMarker(0);
@@ -987,12 +996,25 @@ export class Session implements WebglOwner {
 
   /** Types text into the shell as if typed (dropped files' paths, workflows, quick cd). */
   typeText(text: string): void {
-    if (this.ptyId !== null && !this.exited) void api.write(this.ptyId, text);
+    this.write(text);
     this.term.focus();
   }
 
   /** Writes raw bytes without stealing focus (used by Broadcast Input to sibling panes). */
   sendRaw(data: string): void {
+    this.write(data);
+  }
+
+  /**
+   * Writes to the shell past the delete guard. Only the delete confirmation uses it, after the person
+   * chose (a line that is still exactly what was confirmed) or to erase the line after a Trash.
+   */
+  sendUnguarded(data: string): void {
+    this.write(data, true);
+  }
+
+  private write(data: string, bypass = false): void {
+    if (!bypass && this.events.guardWrite && !this.events.guardWrite(data)) return;
     if (this.ptyId !== null && !this.exited) void api.write(this.ptyId, data);
   }
 

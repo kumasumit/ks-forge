@@ -82,14 +82,16 @@ test("FG-012 a changed command, another folder or a nested shell is asked about,
 });
 
 // issue: FG-012
-test("FG-012 after the lookup: protected is blocked, a missing suggested target is asked, typed files run", () => {
+test("FG-012 after the lookup: protected and missing recursive targets are asked, typed files run", () => {
   assert.deepEqual(reviewAfterPlan({ ok: true, kind: "dir" }, true, true), { kind: "resolved" });
   assert.deepEqual(reviewAfterPlan({ ok: true, kind: "file" }, true, false), { kind: "resolved" });
   assert.deepEqual(reviewAfterPlan({ ok: true, kind: "file" }, false, false), { kind: "pass" });
   assert.deepEqual(reviewAfterPlan({ ok: true, kind: "dir" }, false, false), { kind: "resolved" });
-  assert.deepEqual(reviewAfterPlan({ ok: false, code: "error.deleteProtected" }, false, true), { kind: "blocked" });
+  assert.deepEqual(reviewAfterPlan({ ok: false, code: "error.deleteProtected" }, false, true), { kind: "unresolved", reason: "protected" });
+  assert.deepEqual(reviewAfterPlan({ ok: false, code: "error.deleteProtected" }, true, false), { kind: "unresolved", reason: "protected" });
   assert.deepEqual(reviewAfterPlan({ ok: false, code: "error.deleteNotFound" }, true, true), { kind: "unresolved", reason: "notFound" });
-  assert.deepEqual(reviewAfterPlan({ ok: false, code: "error.deleteNotFound" }, false, true), { kind: "pass" });
+  assert.deepEqual(reviewAfterPlan({ ok: false, code: "error.deleteNotFound" }, false, true), { kind: "unresolved", reason: "notFound" });
+  assert.deepEqual(reviewAfterPlan({ ok: false, code: "error.deleteNotFound" }, false, false), { kind: "pass" });
   assert.deepEqual(reviewAfterPlan({ ok: false, code: "error.deleteUnsafe" }, false, true), { kind: "unresolved", reason: "unsafe" });
   assert.deepEqual(reviewAfterPlan({ ok: false, code: "error.deleteUnsafe" }, false, false), { kind: "pass" });
 });

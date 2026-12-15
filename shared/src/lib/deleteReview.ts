@@ -32,7 +32,11 @@ export type Review =
 
 export function reviewDeleteLine(i: ReviewInput): Review {
   const a = analyzeDeleteLine(i.line, i.shell);
-  if (!a) return { kind: "pass" };
+  if (!a) {
+    // The exact line KS Forge typed is never let through unread.
+    if (i.armed && i.line === i.armed.inserted) return { kind: "unresolved", reason: "unreadable" };
+    return { kind: "pass" };
+  }
   if (!i.armed && !i.typedOn) return { kind: "pass" };
   const suggested = !!i.armed && i.line === i.armed.inserted;
   let reason: string | null = null;
@@ -52,7 +56,7 @@ export function reviewDeleteLine(i: ReviewInput): Review {
 
 export type PlanOutcome = { ok: true; kind: "dir" | "file" | "symlink" } | { ok: false; code: string };
 
-export type AfterPlan = { kind: "pass" } | { kind: "resolved" } | { kind: "blocked" } | { kind: "unresolved"; reason: string };
+export type AfterPlan = { kind: "pass" } | { kind: "resolved" } | { kind: "unresolved"; reason: string };
 
 /** What to do once the lookup of the single target came back. */
 export function reviewAfterPlan(o: PlanOutcome, suggested: boolean, recursive: boolean): AfterPlan {
@@ -60,8 +64,11 @@ export function reviewAfterPlan(o: PlanOutcome, suggested: boolean, recursive: b
     if (suggested || o.kind === "dir") return { kind: "resolved" };
     return { kind: "pass" }; // a typed delete of a file or a link: as in any terminal
   }
-  if (o.code === "error.deleteProtected") return { kind: "blocked" };
-  if (o.code === "error.deleteNotFound") return suggested ? { kind: "unresolved", reason: "notFound" } : { kind: "pass" };
+  // A folder KS Forge will not trash is not refused (the person's command is theirs): it is asked about,
+  // without Trash. Our lookup can differ from what the shell sees, so a recursive delete that is not
+  // found here is asked about too.
+  if (o.code === "error.deleteProtected") return { kind: "unresolved", reason: "protected" };
+  if (o.code === "error.deleteNotFound") return suggested || recursive ? { kind: "unresolved", reason: "notFound" } : { kind: "pass" };
   return suggested || recursive ? { kind: "unresolved", reason: "unsafe" } : { kind: "pass" };
 }
 

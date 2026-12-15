@@ -528,8 +528,7 @@ export function DeleteConfirmView() {
   if (!c) return null;
   const plan = c.plan;
   const windows = platform === "windows";
-  const title =
-    c.mode === "blocked" ? t("delete.titleBlocked") : c.mode === "unresolved" ? t("delete.titleUnresolved") : t("delete.title", { name: plan?.name ?? "" });
+  const title = c.mode === "unresolved" ? t("delete.titleUnresolved") : t("delete.title", { name: plan?.name ?? "" });
   const counts = (): string => {
     if (!plan) return "";
     if (plan.kind === "file") return t("delete.isFile");
@@ -567,26 +566,18 @@ export function DeleteConfirmView() {
             <pre className="dialog-detail">{t("delete.commandLabel", { line: c.line })}</pre>
           </>
         )}
-        {c.mode === "blocked" && (
-          <>
-            <p>{t("delete.reason.protected")}</p>
-            <pre className="dialog-detail">{t("delete.commandLabel", { line: c.line })}</pre>
-          </>
-        )}
         <div className="dialog-buttons">
           <button ref={cancel} className="button" onClick={() => app.cancelDelete()}>
             {t("common.cancel")}
           </button>
           {c.mode === "resolved" && plan?.canTrash && (
-            <button className="button" disabled={c.busy} onClick={() => void app.confirmDelete("trash")}>
+            <button className="button" disabled={c.busy} onClick={() => void app.confirmTrash()}>
               {t(windows ? "delete.recycle" : "delete.trash")}
             </button>
           )}
-          {c.mode !== "blocked" && (
-            <button className="button primary danger" disabled={c.busy} onClick={() => void app.confirmDelete("permanent")}>
-              {t("delete.permanent")}
-            </button>
-          )}
+          <button className="button primary danger" disabled={c.busy} onClick={() => app.confirmRun()}>
+            {t("delete.permanent")}
+          </button>
         </div>
       </div>
     </div>

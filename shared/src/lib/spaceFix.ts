@@ -4,6 +4,8 @@
 // file or folder in the working directory, this returns the command with that name quoted.
 // Nothing is run; the app only offers the corrected text.
 
+import { realWord, segmentDeletes } from "./commandWords.ts";
+import { tokenize } from "./deleteCommand.ts";
 import { quoteForShell, type ShellKind } from "./shellQuote.ts";
 
 interface Word {
@@ -19,22 +21,21 @@ const MAX_READINGS = 8;
 /** How the failed command's fix-it hint is shown (D50): one bar, or a drop-down of every reading. */
 export type CommandClass = "ordinary" | "grep" | "delete";
 
-const DELETE_WORDS = new Set(["rm", "rmdir", "del", "rd", "remove-item"]);
-const PREFIX_WORDS = new Set(["sudo", "doas", "command", "builtin", "nocorrect"]);
-
-/** The command's own word, past `sudo`-style prefixes, lower case, no folder part and no `.exe`. */
+/** The command's own word, past prefixes such as `sudo -u x`, `time`, `env`, lower case. */
 export function commandWord(command: string): string {
-  const ws = words(command);
-  let i = 0;
-  while (i < ws.length - 1 && (PREFIX_WORDS.has(ws[i].value) || ws[i].value.startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(ws[i].value))) i++;
-  const raw = (ws[i]?.value ?? "").replace(/^["']|["']$/g, "");
-  return raw.replace(/^.*[\\/]/, "").replace(/\.exe$/i, "").toLowerCase();
+  const { segments } = tokenize(command, "posix");
+  return segments.length > 0 ? realWord(segments[0].map((t) => t.value)) : "";
 }
 
-export function commandClass(command: string): CommandClass {
-  const w = commandWord(command);
-  if (DELETE_WORDS.has(w)) return "delete";
-  if (w === "grep") return "grep";
+/**
+ * `delete` when any command in the line deletes (a delete word, also behind `sudo -u x`, `time`, `env`,
+ * `nice`, `nohup`, `exec`, `xargs`, `find -exec`, or after `&&`, `;`, `|`); `grep` when one is grep.
+ */
+export function commandClass(command: string, shell: ShellKind = "posix"): CommandClass {
+  const { segments } = tokenize(command, shell);
+  const lists = segments.map((sg) => sg.map((t) => t.value));
+  if (lists.some((v) => segmentDeletes(v))) return "delete";
+  if (lists.some((v) => realWord(v) === "grep")) return "grep";
   return "ordinary";
 }
 

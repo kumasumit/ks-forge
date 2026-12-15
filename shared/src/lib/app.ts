@@ -43,8 +43,8 @@ import {
   type Workflow,
 } from "./workflows.ts";
 import { shellKindForProfile } from "./shellQuote.ts";
-import { analyzeDeleteLine } from "./deleteCommand.ts";
-import { eraseLineBytes, isEnterKey, reviewAfterPlan, reviewDeleteLine, type ArmedDelete } from "./deleteReview.ts";
+import { PaneGate } from "./deleteGuard.ts";
+import { eraseLineBytes, reviewAfterPlan, reviewDeleteLine } from "./deleteReview.ts";
 import { nextFixSelection } from "./fixRows.ts";
 import { commandClass, fixSplitPathCommand, splitPathLookupWords, splitPathReadings, type CommandClass } from "./spaceFix.ts";
 import { buildCompletions, pathHintForContext, ptyDeltaForSuggestion, type Suggestion } from "./completer.ts";
@@ -133,16 +133,16 @@ export interface FixHint {
 
 /**
  * The confirmation before a delete (D51). `resolved`: one known target, with counts; Trash and
- * permanent delete are both offered. `unresolved`: KS Forge cannot tell what the command deletes
- * (see `reason`); Trash is not offered and the red button only lets the shell run the line as typed.
- * `blocked`: a folder KS Forge never deletes; only Cancel.
+ * red button are both offered. `unresolved`: KS Forge cannot tell what the command deletes
+ * (see `reason`, also a folder KS Forge will not trash); Trash is not offered. In both modes the red
+ * button only lets the shell run the confirmed line, exactly as typed.
  */
 export interface DeleteConfirm {
   paneId: string;
   line: string;
   cwd: string;
   target: string | null;
-  mode: "resolved" | "unresolved" | "blocked";
+  mode: "resolved" | "unresolved";
   /** Text key suffix for the reason (`delete.reason.<reason>`). */
   reason: string;
   plan: DeletePlan | null;
@@ -238,9 +238,8 @@ export class App {
   // Autocomplete caches & async cancellation
   private pathCommandsCache: string[] = [];
   private gitRefsCache = new Map<string, { at: number; refs: GitRefs }>();
-  /** Deletes KS Forge typed into a prompt (D51), per pane, until they run or the line is cleared. */
-  private armedDeletes = new Map<string, ArmedDelete & { seen: boolean }>();
-  private reviewingDelete = false;
+  /** The gate in front of each pane's shell input for suggested and typed deletes (D51, `deleteGuard.ts`). */
+  private guards = new Map<string, PaneGate>();
   private acGen = 0;
   private acTimer = 0;
   private lastRecipeCwd = "";
@@ -574,12 +573,14 @@ export class App {
         if (command.trimStart().startsWith("git ")) {
           this.gitRefsCache.delete(cmdCwd);
         }
-        this.armedDeletes.delete(id);
+        this.guards.get(id)?.guard.disarm();
         void this.commandFinished(session, ms, code);
         if (code !== 0 && command) void this.offerSplitPathFix(id, command, cmdCwd, shell);
         if (privacyBlock && this.state.platform === "macos") this.set({ privacyHint: { paneId: id } });
       },
       userInput: (data) => this.maybeBroadcastInput(id, data),
+      guardWrite: (data) => this.guardWrite(id, data),
+      promptMark: () => this.guards.get(id)?.guard.disarm(),
       promptInputChanged: (line) => this.onPromptInputChanged(id, line),
       handlePromptKey: (e) => this.handleAutocompleteKey(id, e),
     });
@@ -1109,14 +1110,10 @@ export class App {
   // ----- Intelligent Autocomplete -----
 
   private onPromptInputChanged(paneId: string, line: string): void {
+    this.guards.get(paneId)?.reading(line);
     if (paneId !== this.tab?.active) return;
     if (line && this.state.fixHint) this.set({ fixHint: null });
     if (line && this.state.privacyHint) this.set({ privacyHint: null });
-    const armed = this.armedDeletes.get(paneId);
-    if (armed) {
-      if (line) armed.seen = true;
-      else if (armed.seen) this.armedDeletes.delete(paneId);
-    }
     const s = this.state.settings;
     if (!s.autocompleteEnabled || (!s.autocompleteGhost && !s.autocompletePopup)) {
       if (this.state.autocomplete.line) this.set({ autocomplete: EMPTY_AC });
@@ -1241,7 +1238,7 @@ export class App {
     const text = hint.rows.length > 0 ? (hint.rows[row]?.command ?? hint.original) : hint.fixed;
     this.set({ fixHint: null });
     if (hint.cls === "delete" && hint.rows[row]?.kind === "reading") {
-      this.armedDeletes.set(hint.paneId, { inserted: text, cwd: hint.cwd, seen: false });
+      this.gateFor(hint.paneId).guard.arm(text, hint.cwd);
     }
     session.typeText(text);
     return true;
@@ -1288,10 +1285,6 @@ export class App {
   }
 
   private handleAutocompleteKey(paneId: string, e: KeyboardEvent): boolean {
-    if (isEnterKey(e) && this.state.overlay === "none" && this.state.deleteConfirm === null) {
-      const session = this.sessions.get(paneId);
-      if (session && this.interceptDeleteEnter(paneId, session, e)) return true;
-    }
     if (this.state.privacyHint?.paneId === paneId && e.key === "Escape") {
       e.preventDefault();
       this.dismissPrivacyHint();
@@ -1359,38 +1352,63 @@ export class App {
 
   // ----- Delete confirmation (D51) -----
 
-  /**
-   * Enter on a delete KS Forge suggested (or, with "Also confirm deletes I type", on a typed one) is held
-   * back and reviewed; everything else is left alone. Returns true when the key was taken.
-   */
-  private interceptDeleteEnter(paneId: string, session: Session, e: KeyboardEvent): boolean {
-    const armed = this.armedDeletes.get(paneId) ?? null;
-    if (!armed && !this.state.settings.confirmTypedDeletes) return false;
-    const line = session.getPromptInput();
-    if (!line.trim()) return false;
-    const shell = shellKindForProfile(session.profile.id);
-    const quick = reviewDeleteLine({ line, shell, armed, typedOn: this.state.settings.confirmTypedDeletes, cwd: session.cwd, nested: false, atEnd: session.isCursorAtEndOfInput() });
-    if (quick.kind === "pass") {
-      if (armed && !analyzeDeleteLine(line, shell)) this.armedDeletes.delete(paneId);
-      return false;
+  private gateFor(paneId: string): PaneGate {
+    let g = this.guards.get(paneId);
+    if (!g) {
+      g = new PaneGate({
+        context: () => {
+          const session = this.sessions.get(paneId);
+          return {
+            reading: session?.getPromptInput() ?? "",
+            atEnd: session?.isCursorAtEndOfInput() ?? false,
+            atPrompt: !!session && session.atPrompt && session.isNormalBuffer(),
+            cwd: session?.cwd ?? "",
+            shell: shellKindForProfile(session?.profile.id ?? ""),
+            typedOn: this.state.settings.confirmTypedDeletes,
+          };
+        },
+        now: () => Date.now(),
+        schedule: (ms, fn) => void window.setTimeout(fn, ms),
+        startReview: (line, forced) => {
+          const session = this.sessions.get(paneId);
+          if (session) void this.reviewDelete(paneId, session, line, forced);
+          else this.guards.get(paneId)?.finishReview();
+        },
+      });
+      this.guards.set(paneId, g);
     }
-    e.preventDefault();
-    if (!this.reviewingDelete) void this.reviewDelete(paneId, session, line, armed);
-    return true;
+    return g;
   }
 
-  private async reviewDelete(paneId: string, session: Session, line: string, armed: ArmedDelete | null): Promise<void> {
-    this.reviewingDelete = true;
+  /**
+   * The one gate in front of every write of input to a pane's shell (keys, paste, typed text, broadcast).
+   * Returns false to hold the data back; a line break held for a suggested (or, with the Settings switch,
+   * a typed) delete starts the review instead.
+   */
+  private guardWrite(paneId: string, data: string): boolean {
+    const g = this.guards.get(paneId);
+    if (!g?.guard.armed && !g?.guard.busy && !this.state.settings.confirmTypedDeletes) return true;
+    return this.gateFor(paneId).input(data);
+  }
+
+  private async reviewDelete(paneId: string, session: Session, lineAtHold: string, forced: string | null): Promise<void> {
+    const gate = this.gateFor(paneId);
+    const guard = gate.guard;
+    let opened = false;
     try {
       const shell = shellKindForProfile(session.profile.id);
       const cwd = session.cwd;
+      const line = forced ? session.getPromptInput() : lineAtHold;
+      const armed = guard.armed ? { inserted: guard.armed.inserted, cwd: guard.armed.cwd } : null;
       // A program in front of the shell means a nested or remote shell: its folder is not known here.
       const nested = session.ptyId === null ? true : await api.busy([session.ptyId]).then((b) => b.length > 0, () => true);
-      const review = reviewDeleteLine({ line, shell, armed, typedOn: this.state.settings.confirmTypedDeletes, cwd, nested, atEnd: session.isCursorAtEndOfInput() });
+      const review = forced
+        ? ({ kind: "unresolved", reason: forced } as const)
+        : reviewDeleteLine({ line, shell, armed, typedOn: this.state.settings.confirmTypedDeletes, cwd, nested, atEnd: session.isCursorAtEndOfInput() });
       const base = { paneId, line, cwd, busy: false };
       let confirm: DeleteConfirm | null = null;
       if (review.kind === "pass") {
-        this.passEnter(session, line);
+        this.releaseLine(session, line);
       } else if (review.kind === "unresolved") {
         confirm = { ...base, target: null, mode: "unresolved", reason: review.reason, plan: null };
       } else {
@@ -1403,58 +1421,62 @@ export class App {
           outcome = { ok: false, code: isMsg(err) ? err.code : "error.deleteUnsafe" };
         }
         const after = reviewAfterPlan(outcome, review.suggested, review.recursive);
-        if (after.kind === "pass") this.passEnter(session, line);
-        else if (after.kind === "blocked") confirm = { ...base, target: review.target, mode: "blocked", reason: "protected", plan: null };
+        if (after.kind === "pass") this.releaseLine(session, line);
         else if (after.kind === "unresolved") confirm = { ...base, target: null, mode: "unresolved", reason: after.reason, plan: null };
         else confirm = { ...base, target: review.target, mode: "resolved", reason: "", plan };
       }
       if (confirm) {
-        if (session.getPromptInput() !== line) this.showToast(t("delete.lineChanged"));
-        else this.set({ deleteConfirm: confirm, autocomplete: EMPTY_AC });
+        opened = true;
+        this.set({ deleteConfirm: confirm, autocomplete: EMPTY_AC });
       }
     } finally {
-      this.reviewingDelete = false;
+      if (!opened) gate.finishReview();
     }
   }
 
-  /** Lets the shell run the line as it would have without the review (only if it is still the same). */
-  private passEnter(session: Session, line: string): void {
-    if (session.getPromptInput() === line) session.sendRaw("\r");
+  /** The review found nothing to ask: lets the shell run the line, if it is still exactly what was reviewed. */
+  private releaseLine(session: Session, line: string): void {
+    if (session.getPromptInput() === line) session.sendUnguarded("\r");
   }
 
-  cancelDelete(): void {
-    if (!this.state.deleteConfirm) return;
+  private closeDelete(paneId: string): void {
+    this.guards.get(paneId)?.finishReview();
     this.set({ deleteConfirm: null });
     this.focusSoon();
   }
 
-  /** The buttons "Move to Trash" and "Delete permanently". */
-  async confirmDelete(mode: "trash" | "permanent"): Promise<void> {
+  cancelDelete(): void {
+    const c = this.state.deleteConfirm;
+    if (c && !c.busy) this.closeDelete(c.paneId);
+  }
+
+  /** The red button: the shell runs the confirmed line exactly as typed, if it is still unchanged. */
+  confirmRun(): void {
     const c = this.state.deleteConfirm;
     const session = c ? this.sessions.get(c.paneId) : undefined;
-    if (!c || !session || c.busy || c.mode === "blocked") return;
-    if (c.mode === "unresolved") {
-      if (mode === "trash") return; // never offered: Trash needs a target we resolved
-      this.set({ deleteConfirm: null });
-      this.armedDeletes.delete(c.paneId);
-      if (session.getPromptInput() === c.line) session.sendRaw("\r");
-      else this.showToast(t("delete.lineChanged"));
-      this.focusSoon();
-      return;
-    }
-    if (!c.plan || !c.target || (mode === "trash" && !c.plan.canTrash)) return;
+    if (!c || !session || c.busy) return;
+    const same = session.getPromptInput() === c.line;
+    this.guards.get(c.paneId)?.guard.disarm();
+    this.closeDelete(c.paneId);
+    if (same) session.sendUnguarded("\r");
+    else this.showToast(t("delete.lineChanged"));
+  }
+
+  /** "Move to Trash" (Recycle Bin on Windows): only for a target KS Forge resolved; never a permanent delete. */
+  async confirmTrash(): Promise<void> {
+    const c = this.state.deleteConfirm;
+    const session = c ? this.sessions.get(c.paneId) : undefined;
+    if (!c || !session || c.busy || c.mode !== "resolved" || !c.plan || !c.target || !c.plan.canTrash) return;
     this.set({ deleteConfirm: { ...c, busy: true } });
     try {
-      await api.deleteRun(c.cwd, c.target, c.plan.kind, mode);
-      this.set({ deleteConfirm: null });
-      this.armedDeletes.delete(c.paneId);
-      if (session.getPromptInput() === c.line) session.sendRaw(eraseLineBytes(c.line));
-      this.showToast(t(mode === "trash" ? (this.state.platform === "windows" ? "delete.doneRecycle" : "delete.doneTrash") : "delete.donePermanent", { name: c.plan.name }));
+      await api.deleteTrash(c.cwd, c.target, c.plan.kind);
+      this.guards.get(c.paneId)?.guard.disarm();
+      if (session.getPromptInput() === c.line) session.sendUnguarded(eraseLineBytes(c.line));
+      this.showToast(t(this.state.platform === "windows" ? "delete.doneRecycle" : "delete.doneTrash", { name: c.plan.name }));
     } catch (err) {
-      this.set({ deleteConfirm: null });
       this.showToast(errorText(err));
     }
-    this.focusSoon();
+    this.closeDelete(c.paneId);
   }
 
   // ----- Command Composer -----
