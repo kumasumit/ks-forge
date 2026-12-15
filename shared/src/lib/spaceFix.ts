@@ -14,6 +14,29 @@ interface Word {
 }
 
 const MAX_WORDS_JOINED = 6;
+const MAX_READINGS = 8;
+
+/** How the failed command's fix-it hint is shown (D50): one bar, or a drop-down of every reading. */
+export type CommandClass = "ordinary" | "grep" | "delete";
+
+const DELETE_WORDS = new Set(["rm", "rmdir", "del", "rd", "remove-item"]);
+const PREFIX_WORDS = new Set(["sudo", "doas", "command", "builtin", "nocorrect"]);
+
+/** The command's own word, past `sudo`-style prefixes, lower case, no folder part and no `.exe`. */
+export function commandWord(command: string): string {
+  const ws = words(command);
+  let i = 0;
+  while (i < ws.length - 1 && (PREFIX_WORDS.has(ws[i].value) || ws[i].value.startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(ws[i].value))) i++;
+  const raw = (ws[i]?.value ?? "").replace(/^["']|["']$/g, "");
+  return raw.replace(/^.*[\\/]/, "").replace(/\.exe$/i, "").toLowerCase();
+}
+
+export function commandClass(command: string): CommandClass {
+  const w = commandWord(command);
+  if (DELETE_WORDS.has(w)) return "delete";
+  if (w === "grep") return "grep";
+  return "ordinary";
+}
 
 function words(command: string): Word[] {
   const out: Word[] = [];
@@ -71,4 +94,64 @@ export function splitPathLookupWords(command: string): string[] {
   const ws = words(command).slice(1);
   const plain = ws.filter((w) => w.plain && !w.value.startsWith("-")).map((w) => w.value);
   return plain.length >= 2 ? [...new Set(plain)].slice(0, MAX_WORDS_JOINED) : [];
+}
+
+/** One way to read a command whose path was split at spaces. */
+export interface Reading {
+  /** The whole command with the joined names quoted for the shell. */
+  command: string;
+  /** The names that were joined (each is a file or folder in the folder). */
+  names: string[];
+  /** For `grep`: whether a joined name sits where the search text goes or where a file goes. */
+  roles: ("pattern" | "path")[];
+}
+
+/**
+ * Every way of joining side-by-side plain words into names that exist in the folder, other words
+ * left exactly as typed (so `rm My Docs Old` where `My Docs` and `Old` both exist reads as
+ * `rm "My Docs" Old`, and as `rm "My Docs Old"` when that exists too). Longest joins first, at most 8.
+ * Nothing is run; the app only offers the text.
+ */
+export function splitPathReadings(command: string, entries: readonly string[], shell: ShellKind): Reading[] {
+  const ws = words(command);
+  const names = new Set(entries);
+  const out: Reading[] = [];
+  let firstNonFlag = -1;
+  for (let i = 1; i < ws.length; i++) {
+    if (ws[i].plain && !ws[i].value.startsWith("-")) {
+      firstNonFlag = i;
+      break;
+    }
+  }
+  const nameFor = (a: number, b: number): string | null => {
+    const joined = command.slice(ws[a].start, ws[b].end);
+    return [joined, joined.replace(/\s+/g, " ")].find((j) => names.has(j)) ?? null;
+  };
+  // Depth-first over the words; `picked` holds the chosen joins as [firstWord, lastWord, name].
+  const walk = (i: number, picked: [number, number, string][]): void => {
+    if (out.length >= MAX_READINGS) return;
+    if (i >= ws.length) {
+      if (picked.length === 0) return;
+      let text = command;
+      for (const [a, b, name] of [...picked].reverse()) text = text.slice(0, ws[a].start) + quoteForShell(name, shell) + text.slice(ws[b].end);
+      out.push({
+        command: text,
+        names: picked.map((p) => p[2]),
+        roles: picked.map((p) => (p[0] === firstNonFlag ? "pattern" : "path")),
+      });
+      return;
+    }
+    const w = ws[i];
+    if (i >= 1 && w.plain && !w.value.startsWith("-")) {
+      let last = i;
+      while (last + 1 < ws.length && ws[last + 1].plain && !ws[last + 1].value.startsWith("-") && last + 1 - i < MAX_WORDS_JOINED) last++;
+      for (let end = last; end > i; end--) {
+        const hit = nameFor(i, end);
+        if (hit) walk(end + 1, [...picked, [i, end, hit]]);
+      }
+    }
+    walk(i + 1, picked);
+  };
+  walk(1, []);
+  return out;
 }

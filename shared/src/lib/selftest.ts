@@ -12,7 +12,7 @@ import { extractDiagnosticLinks, resolveDiagnosticPath } from "./diagnostics.ts"
 import { failingBlockCommand, shellCheckCommand, sleeperCommand } from "./selftestCommands.ts";
 import { webglPool } from "./webglPool.ts";
 import { buildCompletions } from "./completer.ts";
-import { fixSplitPathCommand } from "./spaceFix.ts";
+import { fixSplitPathCommand, splitPathReadings } from "./spaceFix.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -247,6 +247,7 @@ export async function runSelfTest(): Promise<void> {
     }).items.map((i) => i.insert);
     if (spaced.join("|") !== 'KS\\ Project/|"KS Project"/') throw new Error(`space completion wrong: ${spaced.join("|")}`);
     if (fixSplitPathCommand("cd KS Project", ["KS Project"], "posix") !== 'cd "KS Project"') throw new Error("split path fix wrong");
+    if (splitPathReadings("rm KS Project", ["KS Project"], "posix")[0]?.command !== 'rm "KS Project"') throw new Error("delete readings wrong");
     step("tree, workflows and autocomplete ok");
 
     // 11. Command blocks: capture, auto-fold threshold, Copy/Collapse/Expand, error anchor jump,

@@ -6,6 +6,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { app } from "../lib/app.ts";
 import { useApp } from "../lib/useApp.ts";
 import type { Session, CursorRect } from "../lib/session.ts";
+import { fixRowParts } from "../lib/fixRows.ts";
 import { fontStack } from "../lib/settings.ts";
 import { t } from "../lib/i18n.ts";
 
@@ -41,13 +42,43 @@ export function AutocompleteOverlay({ session }: { session: Session }) {
 
   return (
     <div ref={hostRef} className="ac-layer" aria-live="polite">
-      {hint && !active && (
+      {hint && !active && hint.rows.length === 0 && (
         <div className="ac-fix" role="status" style={{ left: `${popupLeft}px`, top: `${rect.top + rect.cellHeight + 4}px`, maxWidth: `${hostW - 16}px` }}>
           <span className="muted">{t("ac.fixHint")}</span>
           <button type="button" className="ac-fix-btn mono" onMouseDown={(e) => e.preventDefault()} onClick={() => app.acceptFixHint()}>
             {hint.fixed}
           </button>
           <span className="muted">Tab {t("ac.fixAccept")} · Esc {t("common.close")}</span>
+        </div>
+      )}
+      {hint && !active && hint.rows.length > 0 && (
+        <div
+          className="ac-popup ac-fix-menu"
+          role="listbox"
+          aria-label={t("ac.fixHint")}
+          style={{ left: `${popupLeft}px`, top: `${rect.top + rect.cellHeight + 4}px`, width: `${popupW}px` }}
+          onMouseDown={(e) => e.preventDefault()}
+        >
+          <div className="ac-fix-title muted">{t("ac.fixHint")}</div>
+          {hint.rows.map((row, i) => {
+            const danger = hint.cls === "delete" && row.kind === "reading";
+            return (
+              <button
+                key={i}
+                type="button"
+                role="option"
+                aria-selected={i === hint.selected}
+                className={"ac-item ac-fix-row" + (i === hint.selected ? " selected" : "") + (danger ? " danger" : "")}
+                onClick={() => app.acceptFixHint(i)}
+              >
+                <span className="ac-fix-what">{fixRowParts(row, hint.cls).map((x) => t(x.key, { name: x.name })).join(" · ")}</span>
+                <span className="ac-label mono">{row.command}</span>
+              </button>
+            );
+          })}
+          <div className="ac-foot muted">
+            <span>{t("fix.menuKeys")}</span>
+          </div>
         </div>
       )}
       {ac.ghostSuffix && (

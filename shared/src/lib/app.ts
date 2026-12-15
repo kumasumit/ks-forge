@@ -42,7 +42,8 @@ import {
   type Workflow,
 } from "./workflows.ts";
 import { shellKindForProfile } from "./shellQuote.ts";
-import { fixSplitPathCommand, splitPathLookupWords } from "./spaceFix.ts";
+import { nextFixSelection } from "./fixRows.ts";
+import { commandClass, fixSplitPathCommand, splitPathLookupWords, splitPathReadings, type CommandClass } from "./spaceFix.ts";
 import { buildCompletions, pathHintForContext, ptyDeltaForSuggestion, type Suggestion } from "./completer.ts";
 import { parseCommandContext, type CommandContext } from "./cmdLexer.ts";
 
@@ -97,11 +98,34 @@ export interface AutocompleteState {
   popupOpen: boolean;
 }
 
-/** Offered after a command failed because an unquoted path with spaces was split into words. */
+/** A file or folder a fix-it reading joined out of split words. */
+export interface FixTarget {
+  name: string;
+  kind: "dir" | "file";
+  /** `grep` only: the search text or a file to search. */
+  role: "pattern" | "path";
+}
+
+/** One line of the drop-down: the command as typed, or one reading of it. */
+export interface FixRow {
+  kind: "keep" | "reading";
+  command: string;
+  targets: FixTarget[];
+}
+
+/**
+ * Offered after a command failed because an unquoted path with spaces was split into words.
+ * Ordinary commands: one bar with `fixed`. `grep` and delete commands: a drop-down of `rows`
+ * ("Keep as typed" first and preselected); choosing a row only types text.
+ */
 export interface FixHint {
   paneId: string;
   original: string;
   fixed: string;
+  cls: CommandClass;
+  rows: FixRow[];
+  selected: number;
+  cwd: string;
 }
 
 export interface PreviewTarget {
@@ -1129,22 +1153,47 @@ export class App {
     const lookups = splitPathLookupWords(command);
     if (lookups.length === 0 || !cwd) return;
     const found = await Promise.all(lookups.map((w) => api.completePaths(cwd, w, false, 200).catch(() => [])));
-    const entries = found.flat().map((c) => c.label.replace(/[\\/]$/, ""));
-    const fixed = fixSplitPathCommand(command, entries, shellKindForProfile(profileId));
-    if (fixed && fixed !== command) this.set({ fixHint: { paneId, original: command, fixed } });
+    const candidates = found.flat();
+    const entries = candidates.map((c) => c.label.replace(/[\\/]$/, ""));
+    const shell = shellKindForProfile(profileId);
+    const cls = commandClass(command);
+    if (cls === "ordinary") {
+      const fixed = fixSplitPathCommand(command, entries, shell);
+      if (fixed && fixed !== command) this.set({ fixHint: { paneId, original: command, fixed, cls, rows: [], selected: 0, cwd } });
+      return;
+    }
+    const kinds = new Map(candidates.map((c) => [c.label.replace(/[\\/]$/, ""), c.kind === "dir" ? "dir" : "file"] as const));
+    const readings = splitPathReadings(command, entries, shell).filter((r) => r.command !== command);
+    if (readings.length === 0) return;
+    const rows: FixRow[] = [
+      { kind: "keep", command, targets: [] },
+      ...readings.map((r): FixRow => ({
+        kind: "reading",
+        command: r.command,
+        targets: r.names.map((name, i) => ({ name, kind: kinds.get(name) ?? "file", role: r.roles[i] })),
+      })),
+    ];
+    this.set({ fixHint: { paneId, original: command, fixed: rows[1].command, cls, rows, selected: 0, cwd } });
   }
 
   dismissFixHint(): void {
     if (this.state.fixHint) this.set({ fixHint: null });
   }
 
+  moveFixSelection(delta: number): void {
+    const hint = this.state.fixHint;
+    if (!hint || hint.rows.length === 0) return;
+    this.set({ fixHint: { ...hint, selected: nextFixSelection(hint.selected, hint.rows.length, delta) } });
+  }
+
   /** Types the corrected command into the prompt (never runs it); the user presses Enter. */
-  acceptFixHint(): boolean {
+  acceptFixHint(row = this.state.fixHint?.selected ?? 0): boolean {
     const hint = this.state.fixHint;
     const session = hint ? this.sessions.get(hint.paneId) : undefined;
     if (!hint || !session) return false;
+    const text = hint.rows.length > 0 ? (hint.rows[row]?.command ?? hint.original) : hint.fixed;
     this.set({ fixHint: null });
-    session.typeText(hint.fixed);
+    session.typeText(text);
     return true;
   }
 
@@ -1191,7 +1240,13 @@ export class App {
   private handleAutocompleteKey(paneId: string, e: KeyboardEvent): boolean {
     const hint = this.state.fixHint;
     if (hint && hint.paneId === paneId && this.state.overlay === "none") {
-      if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const plain = !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey;
+      if (hint.rows.length > 0 && plain && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+        e.preventDefault();
+        this.moveFixSelection(e.key === "ArrowDown" ? 1 : -1);
+        return true;
+      }
+      if (plain && (e.key === "Tab" || (hint.rows.length > 0 && e.key === "Enter"))) {
         e.preventDefault();
         return this.acceptFixHint();
       }

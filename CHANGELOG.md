@@ -4,6 +4,8 @@ All notable changes to KS Forge. Versions follow [SemVer](https://semver.org/); 
 
 ## [Unreleased]
 
+- **Fix-it hints for `grep` and delete commands (FG-011):** when `grep`, `rm`, `rmdir`, `del`, `rd` or `Remove-Item` fails because a path with spaces was split into words, KS Forge now shows a drop-down of every reading instead of the single "Did you mean" bar. "Keep as typed" comes first and is preselected; delete rows are red and say what they remove. Choosing a row only types text, nothing runs. Other commands keep the single bar. English and Hindi.
+
 - **Split panes fill the window (FG-010):** two or more split panes now tile the whole content area edge to edge, side by side or stacked, and every terminal is sized to its pane with all prompt rows visible. Before, the second pane sat lower and its prompt row was cut off, because a Settings style also applied to the split layout. The self-test now checks the pane geometry and that each terminal fits its pane.
 
 ## [0.4.2] - 2026-12-15
