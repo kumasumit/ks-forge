@@ -12,16 +12,27 @@ export interface PopupGeometry {
 const MARGIN = 8;
 const ROW = 30;
 const CHROME = 28;
+const FIX_ROW = 46;
+const FIX_CHROME = 52;
 
-export function popupGeometry(rect: { left: number; top: number; cellHeight: number }, hostW: number, hostH: number, items: number): PopupGeometry {
+function place(rect: { left: number; top: number; cellHeight: number }, hostW: number, hostH: number, wanted: number, cap = wanted): PopupGeometry {
   const width = Math.max(96, Math.min(380, hostW - 2 * MARGIN));
   const left = Math.min(Math.max(MARGIN, rect.left), Math.max(MARGIN, hostW - width - MARGIN));
-  const wanted = Math.min(256, Math.max(1, items) * ROW + CHROME);
   const below = hostH - (rect.top + rect.cellHeight) - 4 - MARGIN;
   const above = rect.top - 4 - MARGIN;
   const placeAbove = below < wanted && above > below;
   const room = placeAbove ? above : below;
-  const maxHeight = Math.max(56, Math.min(wanted, room));
+  // `cap` > `wanted`: the content may be taller than the estimate (Hindi text wraps more); it gets all the room up to the cap.
+  const maxHeight = Math.max(56, Math.min(cap, room));
   const top = placeAbove ? Math.max(MARGIN, rect.top - 4 - maxHeight) : rect.top + rect.cellHeight + 4;
   return { width, left, top, maxHeight, above: placeAbove };
+}
+
+export function popupGeometry(rect: { left: number; top: number; cellHeight: number }, hostW: number, hostH: number, items: number): PopupGeometry {
+  return place(rect, hostW, hostH, Math.min(256, Math.max(1, items) * ROW + CHROME));
+}
+
+/** The fix-it drop-down (two-line rows, a title and a key line): above the cursor when there is no room below it (FG-021). */
+export function fixMenuGeometry(rect: { left: number; top: number; cellHeight: number }, hostW: number, hostH: number, rows: number): PopupGeometry {
+  return place(rect, hostW, hostH, Math.min(320, Math.max(1, rows) * FIX_ROW + FIX_CHROME), 320);
 }

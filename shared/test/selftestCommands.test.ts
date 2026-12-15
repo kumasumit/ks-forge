@@ -43,3 +43,14 @@ test("the Windows lines work in Windows PowerShell 5.1", { skip: process.platfor
   assert.equal(block.status, 2);
   assert.equal(block.stdout.match(/selftest line \d+/g)?.length, 15);
 });
+
+// issue: FG-018
+test("the delete lines name one folder, split or quoted, in each shell's words", async () => {
+  const { splitDeleteCommand, quotedDeleteCommand, pastedDelete } = await import("../src/lib/selftestCommands.ts");
+  assert.equal(splitDeleteCommand("posix", "KS Trash"), "rm -r KS Trash");
+  assert.equal(quotedDeleteCommand("posix", "KS Trash"), 'rm -r "KS Trash"');
+  assert.equal(splitDeleteCommand("powershell", "KS Trash"), "Remove-Item -Recurse KS Trash");
+  assert.equal(quotedDeleteCommand("cmd", "KS Trash"), 'rd /s /q "KS Trash"');
+  assert.ok(pastedDelete("posix", "/t/x y").startsWith(" ; rm -rf ") && pastedDelete("posix", "/t/x y").endsWith("\n"));
+  assert.ok(pastedDelete("cmd", "C:\\t\\x y").startsWith(" & rd /s /q "));
+});

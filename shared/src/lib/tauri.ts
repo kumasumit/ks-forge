@@ -242,6 +242,10 @@ export const api = {
   openPrivacySettings: () => invoke<void>("open_privacy_settings"),
   deletePlan: (cwd: string, target: string) => invoke<DeletePlan>("delete_plan", { cwd, target }),
   deleteTrash: (cwd: string, target: string, kind: string) => invoke<void>("delete_trash", { cwd, target, kind }),
+  /** Self-test only (src-tauri/src/selftest_fs.rs): refused outside it. */
+  selftestSandbox: () => invoke<[string, string]>("selftest_sandbox"),
+  selftestPrepare: (entries: [string, "dir" | "file"][]) => invoke<void>("selftest_prepare", { entries }),
+  selftestExists: (rel: string) => invoke<boolean>("selftest_exists", { rel }),
   completePaths: (cwd: string, partial: string, dirsOnly = false, limit = 80) =>
     invoke<PathCandidate[]>("complete_paths", { cwd, partial, dirsOnly, limit }),
   completeCommands: () => invoke<string[]>("complete_commands"),

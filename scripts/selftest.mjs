@@ -10,7 +10,15 @@ import { join } from "node:path";
 
 // Steps a PASS must report, so a self-test that skipped them cannot pass.
 // issue: FG-010 (two split panes tile the content area, each terminal fitted to its pane).
-const REQUIRED_STEPS = ["two panes fill the content area"];
+// issue: FG-018 (the delete flow in the real app).
+const REQUIRED_STEPS = [
+  "two panes fill the content area",
+  "delete flow [",
+  "typed deletes setting ok",
+  "narrow pane popup ok",
+  "Hindi and light theme ok",
+  "Rust refuses deletes outside the sandbox ok",
+];
 
 const [exe, seconds = "180"] = process.argv.slice(2);
 if (!exe) {

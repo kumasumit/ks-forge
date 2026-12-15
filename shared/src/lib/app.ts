@@ -1126,6 +1126,10 @@ export class App {
       return;
     }
     if (!line || line.length > 512) {
+      // An empty prompt (a command started or ended): a suggestion still being worked out for the line
+      // that was there is dropped, or it would appear later over the fix-it drop-down (FG-020).
+      this.acGen++;
+      clearTimeout(this.acTimer);
       if (this.state.autocomplete.line || this.state.autocomplete.popupOpen) this.set({ autocomplete: EMPTY_AC });
       return;
     }

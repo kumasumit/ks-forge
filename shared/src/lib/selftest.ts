@@ -13,6 +13,7 @@ import { failingBlockCommand, shellCheckCommand, sleeperCommand } from "./selfte
 import { webglPool } from "./webglPool.ts";
 import { buildCompletions } from "./completer.ts";
 import { fixSplitPathCommand, splitPathReadings } from "./spaceFix.ts";
+import { runDeleteSteps } from "./selftestDelete.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -312,6 +313,11 @@ export async function runSelfTest(): Promise<void> {
     await until("first tab active WebGL", () => app.session?.renderer === initialRenderer);
     app.updateSettings({ confirmClose: true, commandBlockFoldThreshold: 80 });
     step("blocks, diagnostics, v2 bounds and 10+ tab WebGL pooling ok");
+
+    // 12. FG-018: the delete flow in the real app (drop-down, confirmation, Trash, paste gate, settings,
+    //     narrow pane, Hindi and light theme), every target inside Rust's sandbox folder.
+    app.selectTab(first.id);
+    await runDeleteSteps(step, info.platform);
 
     await invoke("selftest_report", { ok: true, report: steps.join(" | ") });
   } catch (e) {

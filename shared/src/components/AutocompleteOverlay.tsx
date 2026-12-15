@@ -7,7 +7,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { app } from "../lib/app.ts";
 import { useApp } from "../lib/useApp.ts";
 import type { Session, CursorRect } from "../lib/session.ts";
-import { popupGeometry } from "../lib/acLayout.ts";
+import { fixMenuGeometry, popupGeometry } from "../lib/acLayout.ts";
 import { fixRowParts } from "../lib/fixRows.ts";
 import { fontStack } from "../lib/settings.ts";
 import { t } from "../lib/i18n.ts";
@@ -38,6 +38,7 @@ export function AutocompleteOverlay({ session }: { session: Session }) {
   const popupW = geo.width;
   const popupLeft = geo.left;
   const popupTop = geo.top;
+  const fixGeo = hint && hint.rows.length > 0 ? fixMenuGeometry(rect, hostW, hostH, hint.rows.length) : null;
 
   const formTag = (form?: string, insert = "") =>
     form === "escaped" ? t("ac.formEscaped") : form === "quoted" ? t(quoteStyleOf(insert) === "single" ? "ac.formQuotedSingle" : "ac.formQuoted") : "";
@@ -69,7 +70,11 @@ export function AutocompleteOverlay({ session }: { session: Session }) {
           className="ac-popup ac-fix-menu"
           role="listbox"
           aria-label={t("ac.fixHint")}
-          style={{ left: `${popupLeft}px`, top: `${rect.top + rect.cellHeight + 4}px`, width: `${popupW}px` }}
+          style={
+            fixGeo?.above
+              ? { left: `${fixGeo.left}px`, bottom: `${hostH - (rect.top - 4)}px`, width: `${fixGeo.width}px`, maxHeight: `${fixGeo.maxHeight}px` }
+              : { left: `${fixGeo?.left ?? popupLeft}px`, top: `${rect.top + rect.cellHeight + 4}px`, width: `${fixGeo?.width ?? popupW}px`, maxHeight: `${fixGeo?.maxHeight ?? 320}px` }
+          }
           onMouseDown={(e) => e.preventDefault()}
         >
           <div className="ac-fix-title muted">{t("ac.fixHint")}</div>

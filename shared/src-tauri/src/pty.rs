@@ -177,8 +177,16 @@ fn is_echo_enabled(s: &Session) -> bool {
         if libc::tcgetattr(fd, &mut tio) != 0 {
             return true;
         }
-        (tio.c_lflag & libc::ECHO) != 0
+        !hides_typing(tio.c_lflag)
     }
+}
+
+/// A password prompt (`sudo`, `ssh`, `read -s`): echo is off while the line is read whole (canonical mode). A shell's
+/// own line editor (zsh's zle, bash's readline) also turns echo off but reads key by key (ICANON off), and is not one:
+/// treating it as one switched autocomplete off at every macOS prompt (FG-019).
+#[cfg(unix)]
+fn hides_typing(lflag: libc::tcflag_t) -> bool {
+    lflag & libc::ECHO == 0 && lflag & libc::ICANON != 0
 }
 
 #[cfg(not(unix))]
@@ -358,5 +366,20 @@ mod tests {
         assert_eq!(start_dir("relative", &home), home);
         let here = std::env::current_dir().unwrap();
         assert_eq!(start_dir(here.to_str().unwrap(), &home), here);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod echo_tests {
+    use super::hides_typing;
+
+    // issue: FG-019
+    #[test]
+    fn fg019_a_line_editor_is_not_a_password_prompt() {
+        let (echo, icanon) = (libc::ECHO, libc::ICANON);
+        assert!(!hides_typing(echo | icanon), "an ordinary cooked-mode read shows what is typed");
+        assert!(hides_typing(icanon), "echo off with whole-line reads: sudo, ssh, read -s");
+        assert!(!hides_typing(0), "zle and readline: echo off and ICANON off, the prompt itself");
+        assert!(!hides_typing(echo), "raw mode with echo on");
     }
 }

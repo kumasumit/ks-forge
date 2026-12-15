@@ -110,7 +110,7 @@ test("FG-009 home prefix stays outside the quotes so the shell expands it", () =
 });
 
 import { quoteStyleOf } from "../src/lib/shellQuote.ts";
-import { popupGeometry } from "../src/lib/acLayout.ts";
+import { fixMenuGeometry, popupGeometry } from "../src/lib/acLayout.ts";
 
 const onWindows = (line: string, shell: "powershell" | "cmd", windows: boolean) =>
   buildCompletions({
@@ -156,4 +156,14 @@ test("FG-015 the popup goes above the cursor near the bottom and shrinks to the 
   assert.ok(low.above && low.top + low.maxHeight <= 360);
   const high = popupGeometry({ left: 20, top: 20, cellHeight: 18 }, 600, 400, 12);
   assert.ok(!high.above && high.top === 42);
+});
+
+// issue: FG-021
+test("FG-021 the fix-it drop-down goes above a cursor near the bottom and stays inside a narrow pane", () => {
+  const low = fixMenuGeometry({ left: 20, top: 520, cellHeight: 18 }, 138, 662, 4);
+  assert.ok(low.above, "no room below the cursor");
+  assert.ok(low.top >= 0 && low.top + low.maxHeight <= 520, JSON.stringify(low));
+  assert.ok(low.left >= 0 && low.left + low.width <= 138, JSON.stringify(low));
+  const high = fixMenuGeometry({ left: 20, top: 20, cellHeight: 18 }, 900, 662, 4);
+  assert.ok(!high.above && high.top === 42 && high.maxHeight <= 320);
 });

@@ -13,6 +13,7 @@ mod integration;
 pub mod msg;
 mod pty;
 pub mod recipes;
+mod selftest_fs;
 mod session_store;
 mod settings;
 mod shells;
@@ -250,10 +251,28 @@ fn reveal_in_file_manager(path: String) -> Result<(), Msg> {
 
 // ----- Delete confirmation (D51) -----
 
+/// While the self-test runs, a delete or trash may only name something strictly inside the self-test's own
+/// sandbox folder (`selftest_fs.rs`, FG-018); with no sandbox yet it refuses everything. Never active otherwise.
+fn confine_in_selftest(cwd: &str, target: &str, home: &std::path::Path, trashing: bool) -> Result<(), Msg> {
+    if !selftest_enabled() {
+        return Ok(());
+    }
+    let root = selftest_fs::root().ok_or_else(|| msg!("error.deleteUnsafe"))?;
+    let path = delete::resolve(cwd, target, home)?;
+    if !selftest_fs::inside(&path, root) {
+        return Err(msg!("error.deleteUnsafe"));
+    }
+    if trashing && let Some(name) = path.file_name() {
+        selftest_fs::record_trashed(&name.to_string_lossy());
+    }
+    Ok(())
+}
+
 /// What deleting one named folder or file in `cwd` would remove (bounded count, off the interface thread).
 #[tauri::command]
 async fn delete_plan(app: State<'_, App>, cwd: String, target: String) -> Result<delete::DeletePlan, Msg> {
     let home = app.home.clone();
+    confine_in_selftest(&cwd, &target, &home, false)?;
     tauri::async_runtime::spawn_blocking(move || delete::plan(&cwd, &target, &home, delete::Limits::default(), cfg!(any(target_os = "macos", windows))))
         .await
         .map_err(|e| msg!("error.deleteFailed", detail = e))?
@@ -263,6 +282,7 @@ async fn delete_plan(app: State<'_, App>, cwd: String, target: String) -> Result
 #[tauri::command]
 async fn delete_trash(app: State<'_, App>, cwd: String, target: String, kind: String) -> Result<(), Msg> {
     let home = app.home.clone();
+    confine_in_selftest(&cwd, &target, &home, true)?;
     tauri::async_runtime::spawn_blocking(move || delete::trash_target(&cwd, &target, &kind, &home, platform::trash_item))
         .await
         .map_err(|e| msg!("error.deleteFailed", detail = e))?
@@ -586,6 +606,27 @@ fn selftest_platform() -> String {
     platform::self_check()
 }
 
+/// For the self-test: its sandbox folder and the random id in every name in it.
+#[tauri::command]
+fn selftest_sandbox() -> Result<(String, String), Msg> {
+    selftest_fs::ensure()
+}
+
+/// For the self-test: makes folders (`dir`) and small files (`file`) inside the sandbox, by relative name.
+#[tauri::command]
+fn selftest_prepare(entries: Vec<(String, String)>) -> Result<(), Msg> {
+    for (rel, kind) in entries {
+        selftest_fs::make(&rel, &kind)?;
+    }
+    Ok(())
+}
+
+/// For the self-test: whether something is at this relative path in the sandbox.
+#[tauri::command]
+fn selftest_exists(rel: String) -> bool {
+    selftest_fs::exists(&rel)
+}
+
 /// The self-test's progress, appended to its result file, so a hang shows how far it got.
 #[tauri::command]
 fn selftest_progress(step: String) {
@@ -613,13 +654,18 @@ fn selftest_report(handle: AppHandle, ok: bool, report: String) {
     if !selftest_enabled() {
         return;
     }
+    // Remove the sandbox and what Move to Trash left in the macOS Trash; a leftover fails the run (FG-018).
+    handle.state::<App>().ptys.kill_all();
+    let (clean, cleaned) = selftest_fs::cleanup();
+    let ok = ok && clean;
+    let report = if cleaned.is_empty() { report } else { format!("{report} | cleanup: {cleaned}") };
     let line = format!("KS_FORGE_SELFTEST {} {report}", if ok { "PASS" } else { "FAIL" });
     println!("{line}");
     // A Windows release build has no console, so the result also goes to a file if asked.
     if let Some(path) = std::env::var_os("KS_FORGE_SELFTEST_OUT") {
         let _ = std::fs::write(path, format!("{line}\n"));
     }
-    handle.state::<App>().ptys.kill_all();
+    let _ = std::fs::remove_dir_all(selftest_config_dir());
     handle.exit(if ok { 0 } else { 1 });
 }
 
@@ -653,6 +699,11 @@ fn open_first_windows(handle: &AppHandle, restore: bool) {
     }
 }
 
+/// The self-test's own settings and data folder (removed with the result).
+fn selftest_config_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("ks-forge-selftest-{}", std::process::id()))
+}
+
 pub fn run() {
     let _ = START.set(std::time::Instant::now());
     // In the self-test a panic is its result: a Windows release build has no console.
@@ -682,12 +733,9 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             // The self-test never touches the user's settings.
-            let config_dir = if selftest_enabled() {
-                std::env::temp_dir().join(format!("ks-forge-selftest-{}", std::process::id()))
-            } else {
-                app.path().app_config_dir()?
-            };
-            let data_dir = app.path().app_data_dir()?;
+            let config_dir = if selftest_enabled() { selftest_config_dir() } else { app.path().app_config_dir()? };
+            // Nor the user's session, history or updater files (FG-018): all of it in the temporary folder.
+            let data_dir = if selftest_enabled() { config_dir.join("data") } else { app.path().app_data_dir()? };
             let home = app.path().home_dir()?;
             let integration_dir = data_dir.join("shell-integration");
             if let Err(e) = integration::install(&integration_dir) {
@@ -840,6 +888,9 @@ pub fn run() {
             selftest_enabled,
             selftest_report,
             selftest_progress,
+            selftest_sandbox,
+            selftest_prepare,
+            selftest_exists,
             app_uptime_ms,
         ])
         .build(tauri::generate_context!())
