@@ -13,9 +13,10 @@ function pane(opts: { typedOn?: boolean; atPrompt?: boolean } = {}) {
   const reviews: { line: string; forced: string | null }[] = [];
   const timers: { at: number; fn: () => void }[] = [];
   let reading = "";
+  let readable = true;
   let now = 1000;
   const gate = new PaneGate({
-    context: () => ({ reading, atEnd: true, atPrompt: opts.atPrompt ?? true, cwd: "/w", shell: "posix", typedOn: opts.typedOn ?? false }),
+    context: () => ({ reading, readable, atEnd: true, atPrompt: opts.atPrompt ?? true, cwd: "/w", shell: "posix", typedOn: opts.typedOn ?? false }),
     now: () => now,
     schedule: (ms, fn) => void timers.push({ at: now + ms, fn }),
     startReview: (line, forced) => void reviews.push({ line, forced }),
@@ -32,6 +33,12 @@ function pane(opts: { typedOn?: boolean; atPrompt?: boolean } = {}) {
     show(line: string) {
       reading = line;
       gate.reading(line);
+    },
+    /** A tall input, a lost marker, a full-screen program: the prompt cannot be read. */
+    unreadable() {
+      readable = false;
+      reading = "";
+      gate.reading("");
     },
     advance(ms: number) {
       now += ms;
@@ -83,7 +90,7 @@ test("FG-012 #1 an echo that never comes ends in the unresolved confirmation, ne
 test("FG-012 #2 an empty reading does not disarm: it is unclear, so the line is held and asked", () => {
   const p = armedPane();
   p.show(LINE);
-  p.show(""); // a tall input, a disposed marker, Ctrl+L: the prompt cannot be read
+  p.unreadable();
   p.write("\r");
   assert.equal(ran(p), false);
   assert.deepEqual(p.reviews, [{ line: "", forced: "unclear" }]);
@@ -232,4 +239,58 @@ test("FG-012 typed deletes with the switch on go through the same gate; with it 
   prog.show("rm -r build");
   prog.write("\r");
   assert.deepEqual(prog.pty, ["\r"]);
+});
+
+// issue: FG-012
+test("FG-012 a redraw that empties the line for a moment does not let Enter through", () => {
+  const p = armedPane();
+  p.show(LINE);
+  p.show(""); // Ctrl+L
+  p.write("\r");
+  assert.equal(ran(p), false);
+  p.show(LINE);
+  assert.deepEqual(p.reviews, [{ line: LINE, forced: null }]);
+});
+
+// issue: FG-012
+test("FG-012 clearing the line ends the suggestion without a question, and Ctrl+C ends it at once", () => {
+  const p = armedPane();
+  p.show(LINE);
+  p.show(""); // Ctrl+U
+  p.write("\r");
+  assert.equal(ran(p), false);
+  p.advance(ECHO_WAIT_MS + 50);
+  assert.equal(p.reviews.length, 0);
+  assert.equal(p.gate.guard.armed, null);
+  const q = armedPane();
+  q.show(LINE);
+  q.write("\x03");
+  assert.deepEqual(q.pty, ["\x03"]);
+  assert.equal(q.gate.guard.armed, null);
+  // Before the echo, Ctrl+C may race the typed text: still armed.
+  const early = armedPane();
+  early.write("\x03");
+  early.show(LINE);
+  early.write("\r");
+  assert.equal(ran(early), false);
+  assert.equal(early.reviews.length, 1);
+});
+
+// issue: FG-012
+test("FG-012 a delete word handed to an unknown command counts as a delete", () => {
+  for (const c of ["timeout 5 rm KS Project", "caffeinate -i rm KS Project", "sudo -nu bob rm KS Project", 'bash -c "rm x" KS Project']) {
+    assert.equal(commandClass(c), "delete", c);
+  }
+});
+
+// issue: FG-012
+test("FG-012 an Enter held on a cleared line never runs what is typed next", () => {
+  const p = armedPane();
+  p.show(LINE);
+  p.show("");
+  p.write("\r");
+  p.show("l");
+  p.advance(ECHO_WAIT_MS + 50);
+  assert.equal(p.reviews.length, 0);
+  assert.equal(ran(p), false);
 });

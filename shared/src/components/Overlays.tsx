@@ -563,7 +563,7 @@ export function DeleteConfirmView() {
         {c.mode === "unresolved" && (
           <>
             <p>{t("delete.unresolvedBody", { reason: tk(`delete.reason.${c.reason}`) })}</p>
-            <pre className="dialog-detail">{t("delete.commandLabel", { line: c.line })}</pre>
+            <pre className="dialog-detail">{t("delete.commandLabel", { line: c.shown })}</pre>
           </>
         )}
         <div className="dialog-buttons">

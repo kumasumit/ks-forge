@@ -42,8 +42,8 @@ export interface SessionEvents {
    * Return false to hold it back. The one place the delete confirmation guards (`deleteGuard.ts`).
    */
   guardWrite?(data: string): boolean;
-  /** OSC 133 A (a new prompt) or C (a command started). */
-  promptMark?(kind: "A" | "C"): void;
+  /** OSC 133 C: a command started. */
+  commandStarted?(): void;
   /** Raw keyboard data was typed by the user in this pane (for Broadcast Input). */
   userInput?(data: string): void;
   /** Prompt input buffer changed (for Intelligent Autocomplete). */
@@ -520,13 +520,20 @@ export class Session implements WebglOwner {
   }
 
   /** Reads the user's current editable command line from the OSC 133;B input anchor up to cursor. */
+  /** Whether `getPromptInput` can read the line, so that "" means an empty one. */
+  isPromptReadable(): boolean {
+    if (!this.atPrompt || !this.isNormalBuffer() || !this.inputStartMarker || this.inputStartMarker.isDisposed) return false;
+    const buf = this.term.buffer.active;
+    const rows = buf.baseY + buf.cursorY - this.inputStartMarker.line;
+    return rows >= 0 && rows <= 8;
+  }
+
   getPromptInput(): string {
-    if (!this.atPrompt || !this.isNormalBuffer() || !this.inputStartMarker || this.inputStartMarker.isDisposed) return "";
+    if (!this.isPromptReadable() || !this.inputStartMarker) return "";
     const buf = this.term.buffer.active;
     const startY = this.inputStartMarker.line;
     const cursorY = buf.baseY + buf.cursorY;
     const cursorX = buf.cursorX;
-    if (cursorY < startY || cursorY - startY > 8) return "";
     let out = "";
     for (let y = startY; y <= cursorY; y++) {
       const row = buf.getLine(y)?.translateToString(false) ?? "";
@@ -763,7 +770,7 @@ export class Session implements WebglOwner {
     const [kind, arg] = data.split(";");
     const buf = this.term.buffer.active;
 
-    if (kind === "A" || kind === "C") this.events.promptMark?.(kind);
+    if (kind === "C") this.events.commandStarted?.();
     if (kind === "A") {
       this.atPrompt = false;
       const m = this.term.registerMarker(0);

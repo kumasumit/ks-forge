@@ -140,6 +140,8 @@ export interface FixHint {
 export interface DeleteConfirm {
   paneId: string;
   line: string;
+  /** The command shown: the line, or what KS Forge typed when the prompt could not be read. */
+  shown: string;
   cwd: string;
   target: string | null;
   mode: "resolved" | "unresolved";
@@ -580,7 +582,7 @@ export class App {
       },
       userInput: (data) => this.maybeBroadcastInput(id, data),
       guardWrite: (data) => this.guardWrite(id, data),
-      promptMark: () => this.guards.get(id)?.guard.disarm(),
+      commandStarted: () => this.guards.get(id)?.guard.disarm(),
       promptInputChanged: (line) => this.onPromptInputChanged(id, line),
       handlePromptKey: (e) => this.handleAutocompleteKey(id, e),
     });
@@ -772,6 +774,7 @@ export class App {
     const tab = this.state.tabs.find((x) => L.contains(x.root, id));
     session?.dispose();
     this.sessions.delete(id);
+    this.dropGuard(id);
     if (!tab) return;
     const root = L.remove(tab.root, id);
     if (!root) {
@@ -796,6 +799,7 @@ export class App {
     for (const s of sessions) {
       s.dispose();
       this.sessions.delete(s.id);
+      this.dropGuard(s.id);
     }
     this.removeTab(id);
   }
@@ -1191,7 +1195,7 @@ export class App {
     const candidates = found.flat();
     const entries = candidates.map((c) => c.label.replace(/[\\/]$/, ""));
     const shell = shellKindForProfile(profileId);
-    const cls = commandClass(command);
+    const cls = commandClass(command, shell);
     if (cls === "ordinary") {
       const fixed = fixSplitPathCommand(command, entries, shell);
       if (fixed && fixed !== command) this.set({ fixHint: { paneId, original: command, fixed, cls, rows: [], selected: 0, cwd } });
@@ -1361,6 +1365,7 @@ export class App {
           return {
             reading: session?.getPromptInput() ?? "",
             atEnd: session?.isCursorAtEndOfInput() ?? false,
+            readable: session?.isPromptReadable() ?? false,
             atPrompt: !!session && session.atPrompt && session.isNormalBuffer(),
             cwd: session?.cwd ?? "",
             shell: shellKindForProfile(session?.profile.id ?? ""),
@@ -1405,7 +1410,7 @@ export class App {
       const review = forced
         ? ({ kind: "unresolved", reason: forced } as const)
         : reviewDeleteLine({ line, shell, armed, typedOn: this.state.settings.confirmTypedDeletes, cwd, nested, atEnd: session.isCursorAtEndOfInput() });
-      const base = { paneId, line, cwd, busy: false };
+      const base = { paneId, line, shown: forced && armed ? armed.inserted : line, cwd, busy: false };
       let confirm: DeleteConfirm | null = null;
       if (review.kind === "pass") {
         this.releaseLine(session, line);
@@ -1425,7 +1430,8 @@ export class App {
         else if (after.kind === "unresolved") confirm = { ...base, target: null, mode: "unresolved", reason: after.reason, plan: null };
         else confirm = { ...base, target: review.target, mode: "resolved", reason: "", plan };
       }
-      if (confirm) {
+      // One confirmation at a time: another pane's stays, and Enter here asks again later.
+      if (confirm && !this.state.deleteConfirm && this.sessions.has(paneId)) {
         opened = true;
         this.set({ deleteConfirm: confirm, autocomplete: EMPTY_AC });
       }
@@ -1437,6 +1443,12 @@ export class App {
   /** The review found nothing to ask: lets the shell run the line, if it is still exactly what was reviewed. */
   private releaseLine(session: Session, line: string): void {
     if (session.getPromptInput() === line) session.sendUnguarded("\r");
+  }
+
+  /** The pane is gone, and with it its gate and an open confirmation. */
+  private dropGuard(paneId: string): void {
+    this.guards.delete(paneId);
+    if (this.state.deleteConfirm?.paneId === paneId) this.set({ deleteConfirm: null });
   }
 
   private closeDelete(paneId: string): void {

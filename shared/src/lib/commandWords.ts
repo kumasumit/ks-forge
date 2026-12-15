@@ -70,3 +70,19 @@ export function segmentDeletes(values: readonly string[]): boolean {
   if (DELETE_WORDS.has(w)) return true;
   return WRAPPERS.has(w) && values.slice(i + 1).some(isDeleteWord);
 }
+
+/** Commands whose own `rm` (or a word that happens to be one) deletes nothing in a folder. */
+const NOT_A_DELETE = new Set([
+  "git", "hg", "svn", "docker", "podman", "nerdctl", "kubectl", "npm", "pnpm", "yarn", "brew",
+  "echo", "printf", "man", "which", "where", "type", "whatis", "help", "tldr", "grep", "rg", "cd", "ls",
+]);
+
+/**
+ * Whether a suggestion for this command must be confirmed. Wider than `segmentDeletes`, on the safe side:
+ * a delete word handed to a command we do not know (`timeout 5 rm x`, `bash -c "rm x"`) counts too.
+ */
+export function mayDelete(values: readonly string[]): boolean {
+  if (segmentDeletes(values)) return true;
+  if (NOT_A_DELETE.has(realWord(values))) return false;
+  return values.slice(1).some((v) => v.split(/\s+/).some(isDeleteWord));
+}

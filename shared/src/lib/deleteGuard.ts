@@ -18,6 +18,8 @@ export interface GuardContext {
   /** What the prompt reads right now (`getPromptInput`; "" also when it cannot be read). */
   reading: string;
   atEnd: boolean;
+  /** The prompt can be read, so a reading of "" means an empty line (not a tall input or a lost marker). */
+  readable: boolean;
   /** At a prompt of the normal screen (not inside a program). */
   atPrompt: boolean;
   cwd: string;
@@ -44,6 +46,8 @@ interface Armed {
   seen: boolean;
   /** A line break was held at this time while the line had not shown up yet. */
   pendingSince: number | null;
+  /** A line break was held at this time because the line read as empty (cleared, or being redrawn). */
+  emptySince: number | null;
 }
 
 export class DeleteGuard {
@@ -52,10 +56,13 @@ export class DeleteGuard {
   busy = false;
 
   arm(inserted: string, cwd: string): void {
-    this.armed = { inserted, cwd, seen: false, pendingSince: null };
+    this.armed = { inserted, cwd, seen: false, pendingSince: null, emptySince: null };
   }
 
-  /** The command started or ended, or a new prompt began: the suggestion is over. */
+  /**
+   * The command started or ended: the suggestion is over. Never on a new-prompt mark: PowerShell sends
+   * it again whenever it redraws the prompt, with the line still typed.
+   */
   disarm(): void {
     this.armed = null;
   }
@@ -65,22 +72,35 @@ export class DeleteGuard {
     const a = this.armed;
     if (!a || line !== a.inserted) return { kind: "allow" };
     a.seen = true;
-    if (a.pendingSince !== null) {
+    if (a.pendingSince !== null || a.emptySince !== null) {
       a.pendingSince = null;
+      a.emptySince = null;
       return { kind: "review", line };
     }
     return { kind: "allow" };
   }
 
-  /** Time passed: a held Enter that has waited long enough is reviewed as "unclear". */
-  tick(now: number): GuardAction {
+  /** Time passed: a held Enter that has waited long enough is reviewed, or forgotten at a line that stayed empty. */
+  tick(c: GuardContext): GuardAction {
     const a = this.armed;
-    if (!a || a.pendingSince === null || now - a.pendingSince < ECHO_WAIT_MS) return { kind: "allow" };
-    a.pendingSince = null;
-    return { kind: "review", line: "", forced: "echo" };
+    if (!a || this.busy) return { kind: "allow" };
+    if (a.pendingSince !== null && c.now - a.pendingSince >= ECHO_WAIT_MS) {
+      a.pendingSince = null;
+      return { kind: "review", line: "", forced: "echo" };
+    }
+    if (a.emptySince !== null && c.now - a.emptySince >= ECHO_WAIT_MS) {
+      a.emptySince = null;
+      // Something else is being typed by now: that Enter was not for it.
+      if (c.reading !== "") return { kind: "allow" };
+      if (!c.readable) return { kind: "review", line: "", forced: "unclear" };
+      this.armed = null; // the person cleared the line: nothing is left to confirm
+    }
+    return { kind: "allow" };
   }
 
   write(data: string, c: GuardContext): GuardAction {
+    // Ctrl+C drops the line in every shell. Before the echo it may race the typed text, so it stays armed.
+    if (data === "\x03" && this.armed?.seen) this.armed = null;
     if (!RUNS_LINE.test(data)) return { kind: "allow" };
     if (this.busy) return { kind: "hold" };
     const a = this.armed;
@@ -94,7 +114,11 @@ export class DeleteGuard {
       }
       const r = c.reading;
       if (r === a.inserted) return { kind: "review", line: r };
-      if (r === "") return { kind: "review", line: r, forced: "unclear" };
+      if (r === "") {
+        if (!c.readable) return { kind: "review", line: r, forced: "unclear" };
+        a.emptySince ??= c.now;
+        return { kind: "wait" };
+      }
       if (analyzeDeleteLine(r, c.shell)) return { kind: "review", line: r };
       // Another command was typed in its place: the suggestion is over.
       this.armed = null;
@@ -149,7 +173,7 @@ export class PaneGate {
     if (act.kind === "wait") {
       this.host.schedule(ECHO_WAIT_MS + 30, () => {
         this.reading(this.host.context().reading);
-        this.apply(this.guard.tick(this.host.now()));
+        this.apply(this.guard.tick({ ...this.host.context(), now: this.host.now() }));
       });
     } else if (act.kind === "review") {
       this.guard.busy = true;

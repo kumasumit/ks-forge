@@ -4,7 +4,7 @@
 // file or folder in the working directory, this returns the command with that name quoted.
 // Nothing is run; the app only offers the corrected text.
 
-import { realWord, segmentDeletes } from "./commandWords.ts";
+import { mayDelete, realWord } from "./commandWords.ts";
 import { tokenize } from "./deleteCommand.ts";
 import { quoteForShell, type ShellKind } from "./shellQuote.ts";
 
@@ -34,7 +34,7 @@ export function commandWord(command: string): string {
 export function commandClass(command: string, shell: ShellKind = "posix"): CommandClass {
   const { segments } = tokenize(command, shell);
   const lists = segments.map((sg) => sg.map((t) => t.value));
-  if (lists.some((v) => segmentDeletes(v))) return "delete";
+  if (lists.some((v) => mayDelete(v))) return "delete";
   if (lists.some((v) => realWord(v) === "grep")) return "grep";
   return "ordinary";
 }
