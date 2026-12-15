@@ -4,6 +4,8 @@ All notable changes to KS Forge. Versions follow [SemVer](https://semver.org/); 
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-15
+
 - **Autocomplete for names with spaces (FG-009):** a file or folder name with a space or other special character is offered in every form the shell accepts: backslash-escaped (`KS\ Project/`) and double-quoted (`"KS Project"/`) in zsh and bash, quoted only in PowerShell (single quotes) and Command Prompt (double quotes). Typing `cd KS`, `cd KS\ Pro` or `cd "KS` completes `KS Project`, keeping the quote correctly closed. A `~/` prefix stays outside the quotes.
 - **Split-path hint:** when a command fails because an unquoted path with spaces was split (`cd KS Project`), KS Forge offers the corrected command (`cd "KS Project"`); Tab puts it in the prompt (it is never run) and Esc dismisses it. English and Hindi.
 
