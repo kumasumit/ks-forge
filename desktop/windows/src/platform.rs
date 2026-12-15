@@ -367,6 +367,31 @@ pub fn screen_reader_active() -> bool {
     r.is_ok() && on.as_bool()
 }
 
+/// Moves one file or folder to the Recycle Bin (`SHFileOperationW` with `FOF_ALLOWUNDO`). If the item
+/// is too big for the bin, Windows asks (`FOF_WANTNUKEWARNING`) instead of deleting it for good, and a
+/// refusal comes back as an error. There is no other way that deletes.
+pub fn trash_item(path: &std::path::Path) -> Result<(), crate::msg::Msg> {
+    use windows::Win32::UI::Shell::{FO_DELETE, SHFILEOPSTRUCTW, SHFileOperationW};
+    use windows::core::PCWSTR;
+    // The shell does not take the `\\?\` prefix that `canonicalize` adds.
+    let text = path.to_string_lossy();
+    let plain = match text.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC\\") => rest.to_string(),
+        _ => text.to_string(),
+    };
+    let mut from: Vec<u16> = plain.encode_utf16().collect();
+    from.push(0);
+    from.push(0); // the list ends with an extra NUL
+    // FOF_SILENT (4) | FOF_NOCONFIRMATION (16) | FOF_ALLOWUNDO (64) | FOF_NOERRORUI (1024) | FOF_WANTNUKEWARNING (16384)
+    let mut op = SHFILEOPSTRUCTW { wFunc: FO_DELETE, pFrom: PCWSTR(from.as_ptr()), fFlags: 4 | 16 | 64 | 1024 | 16384, ..Default::default() };
+    // SAFETY: `op` points to a NUL-terminated list that outlives the call.
+    let code = unsafe { SHFileOperationW(&mut op) };
+    if code != 0 || op.fAnyOperationsAborted.as_bool() {
+        return Err(crate::msg!("error.trashFailed", detail = format!("code {code}")));
+    }
+    Ok(())
+}
+
 /// Reveals a file or folder selected in File Explorer.
 pub fn reveal_in_file_manager(path: &std::path::Path) -> std::io::Result<()> {
     std::process::Command::new("explorer.exe")

@@ -35,6 +35,19 @@ export interface SpawnSpec {
   rows: number;
 }
 
+/** What deleting one named folder or file would remove (src-tauri/src/delete.rs). */
+export interface DeletePlan {
+  path: string;
+  name: string;
+  kind: "dir" | "file" | "symlink";
+  files: number;
+  folders: number;
+  /** Counting stopped at a limit: the numbers are "at least". */
+  truncated: boolean;
+  firstFiles: string[];
+  canTrash: boolean;
+}
+
 export interface DirPage {
   path: string;
   entries: TreeEntry[];
@@ -226,6 +239,8 @@ export const api = {
   historyRecent: (limit = 100) => invoke<HistoryEntry[]>("history_recent", { limit }),
   historyClear: () => invoke<void>("history_clear"),
   historyImportShells: () => invoke<number>("history_import_shells"),
+  deletePlan: (cwd: string, target: string) => invoke<DeletePlan>("delete_plan", { cwd, target }),
+  deleteRun: (cwd: string, target: string, kind: string, mode: "trash" | "permanent") => invoke<void>("delete_run", { cwd, target, kind, mode }),
   completePaths: (cwd: string, partial: string, dirsOnly = false, limit = 80) =>
     invoke<PathCandidate[]>("complete_paths", { cwd, partial, dirsOnly, limit }),
   completeCommands: () => invoke<string[]>("complete_commands"),

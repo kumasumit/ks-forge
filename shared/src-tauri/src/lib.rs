@@ -3,6 +3,7 @@
 //! user sees is in the interface (`shared/src`).
 
 mod complete;
+mod delete;
 mod fs_search;
 mod fs_tree;
 mod fs_watch;
@@ -40,6 +41,9 @@ mod platform {
     }
     pub fn screen_reader_active() -> bool {
         false
+    }
+    pub fn trash_item(_path: &std::path::Path) -> Result<(), crate::msg::Msg> {
+        Err(crate::msg!("error.trashUnavailable"))
     }
     pub fn self_check() -> String {
         String::new()
@@ -233,6 +237,26 @@ fn open_path(path: String) -> Result<(), Msg> {
 #[tauri::command]
 fn reveal_in_file_manager(path: String) -> Result<(), Msg> {
     system::reveal_in_file_manager(std::path::Path::new(&path))
+}
+
+// ----- Delete confirmation (D51) -----
+
+/// What deleting one named folder or file in `cwd` would remove (bounded count, off the interface thread).
+#[tauri::command]
+async fn delete_plan(app: State<'_, App>, cwd: String, target: String) -> Result<delete::DeletePlan, Msg> {
+    let home = app.home.clone();
+    tauri::async_runtime::spawn_blocking(move || delete::plan(&cwd, &target, &home, delete::Limits::default(), cfg!(any(target_os = "macos", windows))))
+        .await
+        .map_err(|e| msg!("error.deleteFailed", detail = e))?
+}
+
+/// Moves the confirmed target to the Trash or Recycle Bin, or deletes it permanently.
+#[tauri::command]
+async fn delete_run(app: State<'_, App>, cwd: String, target: String, kind: String, mode: delete::Mode) -> Result<(), Msg> {
+    let home = app.home.clone();
+    tauri::async_runtime::spawn_blocking(move || delete::run(&cwd, &target, &kind, mode, &home, platform::trash_item))
+        .await
+        .map_err(|e| msg!("error.deleteFailed", detail = e))?
 }
 
 // ----- Project Folder Tree, Search, Preview & Git -----
@@ -754,6 +778,8 @@ pub fn run() {
             open_url,
             open_path,
             reveal_in_file_manager,
+            delete_plan,
+            delete_run,
             tree_find_root,
             tree_list_dir,
             tree_search_files,

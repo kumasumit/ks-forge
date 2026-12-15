@@ -520,6 +520,79 @@ export function DialogView() {
   );
 }
 
+/** The confirmation before a delete (D51): Cancel has the focus, so a stray Enter never deletes. */
+export function DeleteConfirmView() {
+  const { deleteConfirm: c, platform } = useApp();
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => cancel.current?.focus(), [c]);
+  if (!c) return null;
+  const plan = c.plan;
+  const windows = platform === "windows";
+  const title =
+    c.mode === "blocked" ? t("delete.titleBlocked") : c.mode === "unresolved" ? t("delete.titleUnresolved") : t("delete.title", { name: plan?.name ?? "" });
+  const counts = (): string => {
+    if (!plan) return "";
+    if (plan.kind === "file") return t("delete.isFile");
+    if (plan.kind === "symlink") return t("delete.isLink");
+    const files = t("delete.files", { count: plan.files });
+    const folders = t("delete.folders", { count: plan.folders });
+    return t(plan.truncated ? "delete.containsAtLeast" : "delete.contains", { files, folders });
+  };
+  return (
+    <div className="scrim" onMouseDown={() => app.cancelDelete()}>
+      <div
+        className="dialog delete-confirm"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="delete-title"
+        onMouseDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") app.cancelDelete();
+        }}
+      >
+        <h2 id="delete-title">{title}</h2>
+        {c.mode === "resolved" && plan && (
+          <>
+            <p>{counts()}</p>
+            <pre className="dialog-detail">
+              {t("delete.folderLabel", { path: plan.path })}
+              {plan.firstFiles.length > 0 && "\n" + t("delete.firstFiles") + "\n" + plan.firstFiles.map((f) => "  " + f).join("\n")}
+            </pre>
+            <p className="delete-warning">{t(windows ? "delete.warningWindows" : "delete.warning")}</p>
+          </>
+        )}
+        {c.mode === "unresolved" && (
+          <>
+            <p>{t("delete.unresolvedBody", { reason: tk(`delete.reason.${c.reason}`) })}</p>
+            <pre className="dialog-detail">{t("delete.commandLabel", { line: c.line })}</pre>
+          </>
+        )}
+        {c.mode === "blocked" && (
+          <>
+            <p>{t("delete.reason.protected")}</p>
+            <pre className="dialog-detail">{t("delete.commandLabel", { line: c.line })}</pre>
+          </>
+        )}
+        <div className="dialog-buttons">
+          <button ref={cancel} className="button" onClick={() => app.cancelDelete()}>
+            {t("common.cancel")}
+          </button>
+          {c.mode === "resolved" && plan?.canTrash && (
+            <button className="button" disabled={c.busy} onClick={() => void app.confirmDelete("trash")}>
+              {t(windows ? "delete.recycle" : "delete.trash")}
+            </button>
+          )}
+          {c.mode !== "blocked" && (
+            <button className="button primary danger" disabled={c.busy} onClick={() => void app.confirmDelete("permanent")}>
+              {t("delete.permanent")}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ContextMenu() {
   const { menu } = useApp();
   const ref = useRef<HTMLDivElement>(null);

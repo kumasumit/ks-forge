@@ -51,6 +51,8 @@ export interface Settings {
   copyOnSelect: boolean;
   confirmPaste: boolean;
   confirmClose: boolean;
+  /** Also ask before running a delete the person typed (`rm -r`, `rmdir`, `del`, `rd`, `Remove-Item`) on a folder. */
+  confirmTypedDeletes: boolean;
   rightClickPaste: boolean;
   /** macOS: which Option keys act as Meta (Esc + key) instead of typing special characters. */
   optionAsMeta: OptionAsMeta;
@@ -181,6 +183,7 @@ export function defaults(platform: Platform): Settings {
     copyOnSelect: false,
     confirmPaste: true,
     confirmClose: true,
+    confirmTypedDeletes: false,
     rightClickPaste: platform === "windows",
     optionAsMeta: "none",
     secureKeyboardEntry: false,
@@ -301,7 +304,7 @@ export function normalize(raw: unknown, found: FoundShell[], platform: Platform)
   take("padding", inRange(...LIMITS.padding), (v) => Math.round(v as number));
   take("scrollback", inRange(...LIMITS.scrollback), (v) => Math.round(v as number));
   for (const k of [
-    "copyOnSelect", "confirmPaste", "confirmClose", "rightClickPaste", "secureKeyboardEntry", "ctrlCCopies", "ctrlVPastes",
+    "copyOnSelect", "confirmPaste", "confirmClose", "confirmTypedDeletes", "rightClickPaste", "secureKeyboardEntry", "ctrlCCopies", "ctrlVPastes",
     "backgroundBlur", "notifyLongCommands", "newTabsInCurrentFolder", "restoreSession", "showTabIcons", "autoUpdate",
     "autocompleteEnabled", "autocompleteGhost", "autocompletePopup", "autocompleteTabAccepts", "autocompleteImportShellHistory",
     "sidebarVisible", "treeShowHidden", "treeRespectGitignore", "treeFollowTerminal", "treePreviewOnClick",

@@ -18,7 +18,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Imp, NSObject, Sel};
 use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{NSApplication, NSMenu, NSMenuItem, NSPasteboard, NSWorkspace};
-use objc2_foundation::{NSArray, NSString, NSURL};
+use objc2_foundation::{NSArray, NSFileManager, NSString, NSURL};
 use serde::Deserialize;
 use tauri::menu::{AboutMetadata, CheckMenuItemBuilder, Menu, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
 use tauri::utils::{WindowEffect, config::WindowEffectsConfig};
@@ -31,6 +31,16 @@ pub fn window_builder<'a, M: tauri::Manager<Wry>>(b: WebviewWindowBuilder<'a, Wr
 
 /// Platform-specific post-build window hooks (Snap Layouts on Windows; no-op on macOS).
 pub fn install_window_hooks(_win: &tauri::WebviewWindow) {}
+
+/// Moves one file or folder to the Trash with the system's own call (`NSFileManager`). A failure is
+/// returned as it is: there is no second way that deletes for good.
+pub fn trash_item(path: &std::path::Path) -> Result<(), crate::msg::Msg> {
+    let text = path.to_string_lossy();
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&text));
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, None)
+        .map_err(|e| crate::msg!("error.trashFailed", detail = e.localizedDescription()))
+}
 
 /// The blur behind a translucent terminal.
 pub fn blur_effects() -> WindowEffectsConfig {

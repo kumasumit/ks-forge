@@ -3,7 +3,7 @@ import { useApp } from "./lib/useApp.ts";
 import { TabBar } from "./components/TabBar.tsx";
 import { Workspace } from "./components/Panes.tsx";
 import { FileSidebar } from "./components/FileSidebar.tsx";
-import { ContextMenu, DialogView, Notices, Palette } from "./components/Overlays.tsx";
+import { ContextMenu, DeleteConfirmView, DialogView, Notices, Palette } from "./components/Overlays.tsx";
 
 // Lazy-loaded heavy overlays so initial paint & startup-to-first-prompt stay minimal.
 const SettingsView = lazy(() => import("./components/Settings.tsx").then((m) => ({ default: m.SettingsView })));
@@ -30,6 +30,7 @@ export function App() {
         {s.preview && <FilePreview />}
       </Suspense>
       <DialogView />
+      <DeleteConfirmView />
       <ContextMenu />
     </div>
   );

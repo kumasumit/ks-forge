@@ -1,5 +1,6 @@
 # 2026-12-15
 
+* **Update**: [Issues](issues.md) `FG-012`: delete confirmation (`delete.rs`, `deleteCommand.ts`, `deleteReview.ts`, `DeleteConfirmView`), new setting `confirmTypedDeletes` ([Settings file](settings-file.md)); owner decision D51.
 * **Update**: [Issues](issues.md) `FG-011`: fix-it hints for `grep` and the delete commands show a drop-down of every reading, "Keep as typed" first (`spaceFix.ts` `splitPathReadings`, `fixRows.ts`, `AutocompleteOverlay.tsx`); owner decision D50.
 
 * **Update**: [Issues](issues.md) `FG-010`: split panes use namespaced classes (`split-row`, `split-column`, `divider-row`, `divider-column` from `layout.ts`) so the Settings `.row` rule no longer centres and shrinks them; `paneLayout.test.ts` and the self-test check that panes tile the content area and each terminal fits its pane.

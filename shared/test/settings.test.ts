@@ -61,3 +61,10 @@ test("built-in themes are complete and imported ones are checked", () => {
   assert.equal(parseTheme(bad), null);
   assert.equal(COLOR_KEYS.length, 21);
 });
+
+// issue: FG-012
+test("FG-012 'Also confirm deletes I type' is off by default and read from the file", () => {
+  assert.equal(defaults("macos").confirmTypedDeletes, false);
+  assert.equal(normalize({ confirmTypedDeletes: true }, [], "macos").settings.confirmTypedDeletes, true);
+  assert.deepEqual(normalize({ confirmTypedDeletes: "yes" }, [], "macos").problems, ["confirmTypedDeletes"]);
+});

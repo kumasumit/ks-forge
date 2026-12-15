@@ -138,6 +138,9 @@ function General() {
       <Row label={t("settings.confirmClose")} hint={platform === "macos" ? t("settings.confirmCloseHint") : t("settings.confirmCloseHintWindows")}>
         <Switch label={t("settings.confirmClose")} checked={s.confirmClose} onChange={(v) => set({ confirmClose: v })} />
       </Row>
+      <Row label={t("settings.confirmTypedDeletes")} hint={t("settings.confirmTypedDeletesHint")}>
+        <Switch label={t("settings.confirmTypedDeletes")} checked={s.confirmTypedDeletes} onChange={(v) => set({ confirmTypedDeletes: v })} />
+      </Row>
       <Row label={t("settings.confirmPaste")} hint={t("settings.confirmPasteHint")}>
         <Switch label={t("settings.confirmPaste")} checked={s.confirmPaste} onChange={(v) => set({ confirmPaste: v })} />
       </Row>

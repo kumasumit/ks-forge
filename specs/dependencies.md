@@ -22,7 +22,7 @@ The suite rule ([Dependencies](https://github.com/kumasumit/ks-suite/blob/main/s
 | tauri-plugin-notification | "Command finished" notifications on both systems (owner's decision 3, 2026-11-25) |
 | tauri-plugin-single-instance (Windows) | A second launch (Explorer, jump list, shortcut) opens a tab in the running app (decision 3) |
 | windows (Windows) | Jump list (COM), process list for the running-program check, `ShellExecute` for administrator profiles, the screen-reader flag; already in the tree through Tauri |
-| objc2, objc2-foundation, objc2-app-kit (macOS) | Dock menu, Finder services, VoiceOver check; already in the tree through Tauri |
+| objc2, objc2-foundation, objc2-app-kit (macOS) | Dock menu, Finder services, VoiceOver check, and `NSFileManager` for Move to Trash (two more feature flags of the same crate, no new crate); already in the tree through Tauri |
 | notify | OS filesystem watching (`FSEvents` on macOS, `ReadDirectoryChangesW` on Windows) for `settings.json`, `workflows.json`, and expanded Project Folder Tree directories — eliminates idle polling safely across both OSes (approved D2, 2026-12-13) |
 | ignore | Battle-tested `.gitignore` / nested `.gitignore` / `.ignore` walker for streaming Project Folder Tree fuzzy file search without blocking UI (approved D2, 2026-12-13) |
 | React, lucide-react | The suite's interface stack; Lucide icons are imported one by one so only those used are bundled |
