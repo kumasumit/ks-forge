@@ -2,7 +2,7 @@
 
 All notable changes to KS Forge. Versions follow [SemVer](https://semver.org/); the version comes from the git tag.
 
-## [Unreleased]
+## [0.5.0] - 2026-12-16
 
 - **Mac builds signed with one certificate (D52, FG-017):** every Mac build is signed with the suite's self-signed certificate, so macOS keeps the Full Disk Access and folder grants when KS Forge updates itself. The first update from an older, ad hoc build asks for the grant once more. Also (FG-016): purpose strings for removable and network drives (English and Hindi), and the "macOS is blocking this folder" bar no longer appears for system folders or Movies, Music and Pictures.
 - **Autocomplete fixes (FG-014, FG-015):** on Windows a PowerShell or Command Prompt folder row now ends with `\` instead of `/`, and a single-quoted PowerShell row is tagged "in single quotes" (not "in double quotes"); the autocomplete popup now fits inside a narrow pane instead of being cut off at its edge.
