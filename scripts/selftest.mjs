@@ -8,6 +8,10 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+// Steps a PASS must report, so a self-test that skipped them cannot pass.
+// issue: FG-010 (two split panes tile the content area, each terminal fitted to its pane).
+const REQUIRED_STEPS = ["two panes fill the content area"];
+
 const [exe, seconds = "180"] = process.argv.slice(2);
 if (!exe) {
   console.error("usage: node scripts/selftest.mjs <executable> [seconds]");
@@ -38,10 +42,12 @@ child.on("close", (code, signal) => {
   }
   rmSync(dir, { recursive: true, force: true });
   const line = out.split(/\r?\n/).find((l) => l.startsWith("KS_FORGE_SELFTEST "));
-  if (line?.startsWith("KS_FORGE_SELFTEST PASS")) {
+  const missing = REQUIRED_STEPS.filter((s) => !line?.includes(s));
+  if (line?.startsWith("KS_FORGE_SELFTEST PASS") && missing.length === 0) {
     console.log(line);
     process.exit(0);
   }
+  if (line?.startsWith("KS_FORGE_SELFTEST PASS")) console.error(`self-test passed without required steps: ${missing.join(", ")}`);
   console.error(line ?? `no self-test result (exit code ${code}, signal ${signal}, after ${Date.now() - started} ms)`);
   // The app's progress lines (and any output) show how far it got.
   console.error(out.split(/\r?\n/).filter(Boolean).slice(-30).join("\n"));

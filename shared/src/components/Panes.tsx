@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { app, type Tab } from "../lib/app.ts";
 import { useApp } from "../lib/useApp.ts";
-import type { Node, Split } from "../lib/layout.ts";
+import { splitClass, dividerClass, type Node, type Split } from "../lib/layout.ts";
 import { baseName } from "../lib/text.ts";
 import { SearchBar } from "./SearchBar.tsx";
 import { BlockBar } from "./BlockBar.tsx";
@@ -75,11 +75,11 @@ function SplitView({ tab, node, visible }: { tab: Tab; node: Split; visible: boo
   };
 
   return (
-    <div ref={ref} className={"split " + node.direction}>
+    <div ref={ref} className={splitClass(node.direction)}>
       {node.children.map((child, i) => (
         <div key={child.id} className="split-cell" style={{ flexGrow: node.sizes[i], flexBasis: 0 }}>
           <PaneNode tab={tab} node={child} visible={visible} />
-          {i < node.children.length - 1 && <div className={"divider " + node.direction} onPointerDown={(e) => startDrag(i, e)} />}
+          {i < node.children.length - 1 && <div className={dividerClass(node.direction)} onPointerDown={(e) => startDrag(i, e)} />}
         </div>
       ))}
     </div>

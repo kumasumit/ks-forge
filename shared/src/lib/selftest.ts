@@ -4,7 +4,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { app } from "./app.ts";
-import { leaves } from "./layout.ts";
+import { leaves, paneGeometryProblems, rowsFit, type Rect } from "./layout.ts";
 import { api, ipcStats } from "./tauri.ts";
 import { getAllWebviewWindows } from "@tauri-apps/api/webviewWindow";
 import { clampWindowBounds, parseLayout } from "./layoutStore.ts";
@@ -32,6 +32,50 @@ function screenText(id: string): string {
   const lines: string[] = [];
   for (let i = 0; i < b.length; i++) lines.push(b.getLine(i)?.translateToString(true) ?? "");
   return lines.join("\n");
+}
+
+function box(el: Element): Rect {
+  const r = el.getBoundingClientRect();
+  return { x: r.left, y: r.top, w: r.width, h: r.height };
+}
+
+/** FG-010: what is wrong with the active tab's panes on screen; empty when they tile the content area and every terminal fits its pane. */
+function paneLayoutProblems(): string[] {
+  const tab = app.tab;
+  if (!tab) return ["no tab"];
+  const container = [...document.querySelectorAll(".tab-panes")].find((el) => (el as HTMLElement).style.display !== "none");
+  if (!container) return ["no visible .tab-panes"];
+  const root = tab.zoomed ? { type: "leaf" as const, id: tab.zoomed } : tab.root;
+  const onScreen = new Map<string, Rect>();
+  const problems: string[] = [];
+  for (const id of leaves(root)) {
+    const el = container.querySelector(`.pane[data-pane="${id}"]`);
+    if (!el) continue;
+    onScreen.set(id, box(el));
+    const host = el.querySelector(".pane-host") as HTMLElement | null;
+    const scr = el.querySelector(".xterm-screen");
+    const term = app.sessions.get(id)?.term;
+    if (!host || !scr || !term) {
+      problems.push(`${id}: no terminal`);
+      continue;
+    }
+    const cs = getComputedStyle(host);
+    const inner = host.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    const cell = scr.getBoundingClientRect().height / Math.max(term.rows, 1);
+    if (!rowsFit(term.rows, cell, inner)) problems.push(`${id}: ${term.rows} rows of ${cell.toFixed(1)}px in ${inner}px`);
+    // The terminal must use its pane: less than two spare rows at the bottom.
+    if (cell > 0 && inner - term.rows * cell >= 2 * cell) problems.push(`${id}: ${term.rows} rows leave ${Math.round(inner - term.rows * cell)}px empty`);
+  }
+  return [...problems, ...paneGeometryProblems(root, box(container), onScreen)];
+}
+
+async function checkPaneLayout(what: string): Promise<void> {
+  let last: string[] = [];
+  try {
+    await until(`${what} pane layout`, () => (last = paneLayoutProblems()).length === 0, 5000);
+  } catch {
+    throw new Error(`${what}: panes do not fill the content area: ${last.join("; ")}`);
+  }
 }
 
 export async function runSelfTest(): Promise<void> {
@@ -76,7 +120,12 @@ export async function runSelfTest(): Promise<void> {
     }
 
     // 2. Splits: right, then down, then moving focus and zooming.
+    await checkPaneLayout("one pane");
     await app.run("splitRight");
+    await until("second pane started", () => leaves(app.tab!.root).every((p) => app.sessions.get(p)?.ptyId != null));
+    // FG-010: two panes side by side fill the content area edge to edge, each terminal fitted to its pane.
+    await checkPaneLayout("split right");
+    step("two panes fill the content area");
     await app.run("splitDown");
     const panes = leaves(app.tab!.root);
     if (panes.length !== 3) throw new Error(`expected 3 panes, got ${panes.length}`);
@@ -86,6 +135,7 @@ export async function runSelfTest(): Promise<void> {
     await app.run("zoomPane");
     if (app.tab!.zoomed !== pane) throw new Error("zoom failed");
     await app.run("zoomPane");
+    await checkPaneLayout("three panes");
     step("splits, focus and zoom ok");
 
     // 3. Tabs: a second tab, switch back and forth, close it.
@@ -156,6 +206,7 @@ export async function runSelfTest(): Promise<void> {
     // 9. Closing a pane gives its space back.
     await app.closePane(panes[2], true);
     if (leaves(app.tab!.root).length !== 2) throw new Error("close pane failed");
+    await checkPaneLayout("after closing a pane");
     step("close pane ok");
 
     // 10. Project Folder Tree, Workflows, Autocomplete & History local IPC round-trip.

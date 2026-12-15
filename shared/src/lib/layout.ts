@@ -183,3 +183,53 @@ export function parseNode(value: unknown, depth = 0): Node | null {
   const total = (v.sizes as number[]).reduce((a, b) => a + b, 0);
   return { type: "split", id: v.id, direction: v.direction, children: children as Node[], sizes: (v.sizes as number[]).map((s) => s / total) };
 }
+
+// CSS classes for the split DOM (FG-010). Every class starts with "split" or "divider": a bare
+// "row" or "column" class also matched the Settings `.row` rule (align-items: center, a 24px
+// gap, padding, and a column direction below 600px), which shrank each pane to its content
+// height and centred it, so the second pane sat lower and its terminal was fitted to a sliver.
+export function splitClass(direction: Direction): string {
+  return `split split-${direction}`;
+}
+
+export function dividerClass(direction: Direction): string {
+  return `divider divider-${direction}`;
+}
+
+/** Every class name the split DOM can carry, for the style-isolation test. */
+export const SPLIT_CLASSES: readonly string[] = ["split", "split-row", "split-column", "split-cell", "divider", "divider-row", "divider-column"];
+
+/**
+ * How far the panes on screen are from tiling `container` as `rects(node)` says (FG-010).
+ * Returns a list of problems, empty when every pane is where it belongs within `tolerance`
+ * pixels (dividers and rounding) and the panes together cover the whole container.
+ */
+export function paneGeometryProblems(node: Node, container: Rect, onScreen: Map<string, Rect>, tolerance = 4): string[] {
+  const problems: string[] = [];
+  const want = rects(node);
+  let area = 0;
+  for (const [id, u] of want) {
+    const got = onScreen.get(id);
+    if (!got) {
+      problems.push(`${id}: not on screen`);
+      continue;
+    }
+    const exp = { x: container.x + u.x * container.w, y: container.y + u.y * container.h, w: u.w * container.w, h: u.h * container.h };
+    const off = Math.max(Math.abs(got.x - exp.x), Math.abs(got.y - exp.y), Math.abs(got.w - exp.w), Math.abs(got.h - exp.h));
+    if (off > tolerance) {
+      const f = (r: Rect) => `${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.w)}x${Math.round(r.h)}`;
+      problems.push(`${id}: at ${f(got)}, expected ${f(exp)}`);
+    }
+    area += got.w * got.h;
+  }
+  const full = container.w * container.h;
+  if (full > 0 && Math.abs(area - full) > tolerance * (container.w + container.h)) {
+    problems.push(`panes cover ${Math.round((100 * area) / full)}% of the content area`);
+  }
+  return problems;
+}
+
+/** True when `rows` terminal rows of `cellHeight` pixels fit inside a host `hostHeight` tall. */
+export function rowsFit(rows: number, cellHeight: number, hostHeight: number): boolean {
+  return rows >= 1 && cellHeight > 0 && rows * cellHeight <= hostHeight + 0.5;
+}

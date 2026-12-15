@@ -1,5 +1,6 @@
 # 2026-12-15
 
+* **Update**: [Issues](issues.md) `FG-010`: split panes use namespaced classes (`split-row`, `split-column`, `divider-row`, `divider-column` from `layout.ts`) so the Settings `.row` rule no longer centres and shrinks them; `paneLayout.test.ts` and the self-test check that panes tile the content area and each terminal fits its pane.
 * **Update**: [Issues](issues.md) `FG-009`: autocomplete quotes or escapes file and folder names with spaces for the active shell (`shellQuote.ts`, `completer.ts`, `cmdLexer.ts`) and a failed split command (`cd KS Project`) offers the quoted command as a one-key hint (`spaceFix.ts`, `AutocompleteOverlay.tsx`); self-test checks both ([Progress](progress.md)).
 * **Update**: [Issues](issues.md) `FG-007`, `FG-008`: `fg-checks.ps1` made DEV-only (no production fallback, exact-path stop, production data hashed instead of copied and deleted); recipe names for Cargo bins and just are ASCII-only and a leading `@` is refused ([Progress](progress.md)).
 

@@ -4,6 +4,8 @@ All notable changes to KS Forge. Versions follow [SemVer](https://semver.org/); 
 
 ## [Unreleased]
 
+- **Split panes fill the window (FG-010):** two or more split panes now tile the whole content area edge to edge, side by side or stacked, and every terminal is sized to its pane with all prompt rows visible. Before, the second pane sat lower and its prompt row was cut off, because a Settings style also applied to the split layout. The self-test now checks the pane geometry and that each terminal fits its pane.
+
 ## [0.4.2] - 2026-12-15
 
 - **Autocomplete for names with spaces (FG-009):** a file or folder name with a space or other special character is offered in every form the shell accepts: backslash-escaped (`KS\ Project/`) and double-quoted (`"KS Project"/`) in zsh and bash, quoted only in PowerShell (single quotes) and Command Prompt (double quotes). Typing `cd KS`, `cd KS\ Pro` or `cd "KS` completes `KS Project`, keeping the quote correctly closed. A `~/` prefix stays outside the quotes.

@@ -256,11 +256,11 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); background: va
 }
 .tab-panes { flex: 1; min-width: 0; min-height: 0; }
 .split { display: flex; flex: 1; min-width: 0; min-height: 0; }
-.split.column { flex-direction: column; }
+.split.split-column { flex-direction: column; }
 .split-cell { position: relative; display: flex; min-width: 0; min-height: 0; }
 .divider { position: absolute; z-index: 5; background: var(--line); }
-.divider.row { top: 0; bottom: 0; right: -3px; width: 6px; cursor: col-resize; background: linear-gradient(90deg, transparent 2.5px, var(--line) 2.5px, var(--line) 3.5px, transparent 3.5px); }
-.divider.column { left: 0; right: 0; bottom: -3px; height: 6px; cursor: row-resize; background: linear-gradient(180deg, transparent 2.5px, var(--line) 2.5px, var(--line) 3.5px, transparent 3.5px); }
+.divider.divider-row { top: 0; bottom: 0; right: -3px; width: 6px; cursor: col-resize; background: linear-gradient(90deg, transparent 2.5px, var(--line) 2.5px, var(--line) 3.5px, transparent 3.5px); }
+.divider.divider-column { left: 0; right: 0; bottom: -3px; height: 6px; cursor: row-resize; background: linear-gradient(180deg, transparent 2.5px, var(--line) 2.5px, var(--line) 3.5px, transparent 3.5px); }
 .divider:hover { background: color-mix(in srgb, var(--accent) 60%, transparent); }
 .pane.many::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: var(--bg); opacity: 0.32; transition: opacity 0.15s; }
 .pane-starting { position: absolute; left: calc(var(--padding) + 2px); top: calc(var(--padding) + 2px); color: var(--muted); font-size: 12px; pointer-events: none; animation: fade 0.3s ease-out 0.4s both; }
