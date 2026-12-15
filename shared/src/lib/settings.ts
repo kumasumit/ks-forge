@@ -53,6 +53,8 @@ export interface Settings {
   confirmClose: boolean;
   /** Also ask before running a delete the person typed (`rm -r`, `rmdir`, `del`, `rd`, `Remove-Item`) on a folder. */
   confirmTypedDeletes: boolean;
+  /** macOS: the one-time Full Disk Access tip in Settings was dismissed. */
+  fullDiskAccessTipSeen: boolean;
   rightClickPaste: boolean;
   /** macOS: which Option keys act as Meta (Esc + key) instead of typing special characters. */
   optionAsMeta: OptionAsMeta;
@@ -184,6 +186,7 @@ export function defaults(platform: Platform): Settings {
     confirmPaste: true,
     confirmClose: true,
     confirmTypedDeletes: false,
+    fullDiskAccessTipSeen: false,
     rightClickPaste: platform === "windows",
     optionAsMeta: "none",
     secureKeyboardEntry: false,
@@ -304,7 +307,7 @@ export function normalize(raw: unknown, found: FoundShell[], platform: Platform)
   take("padding", inRange(...LIMITS.padding), (v) => Math.round(v as number));
   take("scrollback", inRange(...LIMITS.scrollback), (v) => Math.round(v as number));
   for (const k of [
-    "copyOnSelect", "confirmPaste", "confirmClose", "confirmTypedDeletes", "rightClickPaste", "secureKeyboardEntry", "ctrlCCopies", "ctrlVPastes",
+    "copyOnSelect", "confirmPaste", "confirmClose", "confirmTypedDeletes", "fullDiskAccessTipSeen", "rightClickPaste", "secureKeyboardEntry", "ctrlCCopies", "ctrlVPastes",
     "backgroundBlur", "notifyLongCommands", "newTabsInCurrentFolder", "restoreSession", "showTabIcons", "autoUpdate",
     "autocompleteEnabled", "autocompleteGhost", "autocompletePopup", "autocompleteTabAccepts", "autocompleteImportShellHistory",
     "sidebarVisible", "treeShowHidden", "treeRespectGitignore", "treeFollowTerminal", "treePreviewOnClick",

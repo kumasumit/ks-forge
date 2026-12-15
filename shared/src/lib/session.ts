@@ -14,6 +14,7 @@ import type { Theme } from "./themes.ts";
 import { folderFromOsc7, ligatureRanges } from "./text.ts";
 import type { Platform } from "./keys.ts";
 import { webglPool, type WebglOwner } from "./webglPool.ts";
+import { looksLikeMacPrivacyBlock } from "./privacy.ts";
 import { blockOutputLineCount, findErrorAnchorOffsets, pickNextErrorAnchor, shouldAutoFoldBlock, summarizeBlockLines, type BlockRecord } from "./blocks.ts";
 import { extractDiagnosticLinks, resolveDiagnosticPath } from "./diagnostics.ts";
 
@@ -35,7 +36,7 @@ export interface SessionEvents {
   /** The text of a failed write (shown once). */
   error(e: unknown): void;
   /** A command ended (shell integration marks): command text, CWD, duration, exit status. */
-  commandFinished(info: { command: string; cwd: string; ms: number; code: number; shell: string }): void;
+  commandFinished(info: { command: string; cwd: string; ms: number; code: number; shell: string; privacyBlock?: boolean }): void;
   /** Raw keyboard data was typed by the user in this pane (for Broadcast Input). */
   userInput?(data: string): void;
   /** Prompt input buffer changed (for Intelligent Autocomplete). */
@@ -810,6 +811,7 @@ export class Session implements WebglOwner {
       const endMarker = this.term.registerMarker(0) ?? null;
       const endY = endMarker ? endMarker.line : buf.baseY + buf.cursorY;
 
+      let privacyBlock = false;
       if (this.activeBlock) {
         const blk = this.activeBlock;
         blk.endMarker = endMarker;
@@ -841,6 +843,7 @@ export class Session implements WebglOwner {
             for (let y = outStart; y < outStart + 1000; y++) pushRow(y);
             for (let y = maxEnd - 3000; y < maxEnd; y++) pushRow(y);
           }
+          privacyBlock = this.platform === "macos" && looksLikeMacPrivacyBlock(sample, blk.command, blk.cwd);
           const offsets = findErrorAnchorOffsets(sample);
           const cursorAbsY = buf.baseY + buf.cursorY;
           for (const off of offsets.slice(0, 40)) {
@@ -880,6 +883,7 @@ export class Session implements WebglOwner {
           ms,
           code,
           shell: this.profile.id,
+          privacyBlock,
         });
       } else if (ms > 0) {
         this.events.commandFinished({ command: "", cwd: this.cwd, ms, code, shell: this.profile.id });

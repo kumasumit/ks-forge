@@ -42,6 +42,9 @@ mod platform {
     pub fn screen_reader_active() -> bool {
         false
     }
+    pub fn open_privacy_settings() -> std::io::Result<()> {
+        Err(std::io::Error::other("macOS only"))
+    }
     pub fn trash_item(_path: &std::path::Path) -> Result<(), crate::msg::Msg> {
         Err(crate::msg!("error.trashUnavailable"))
     }
@@ -232,6 +235,12 @@ fn open_url(url: String) -> Result<(), Msg> {
 #[tauri::command]
 fn open_path(path: String) -> Result<(), Msg> {
     system::open_path(std::path::Path::new(&path))
+}
+
+/// macOS: opens System Settings at Privacy & Security, Full Disk Access (D52).
+#[tauri::command]
+fn open_privacy_settings() -> Result<(), Msg> {
+    platform::open_privacy_settings().map_err(|e| msg!("error.open", detail = e))
 }
 
 #[tauri::command]
@@ -778,6 +787,7 @@ pub fn run() {
             open_url,
             open_path,
             reveal_in_file_manager,
+            open_privacy_settings,
             delete_plan,
             delete_run,
             tree_find_root,

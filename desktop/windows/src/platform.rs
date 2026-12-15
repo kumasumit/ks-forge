@@ -392,6 +392,11 @@ pub fn trash_item(path: &std::path::Path) -> Result<(), crate::msg::Msg> {
     Ok(())
 }
 
+/// Windows has no per-folder privacy prompts of this kind.
+pub fn open_privacy_settings() -> std::io::Result<()> {
+    Err(std::io::Error::other("macOS only"))
+}
+
 /// Reveals a file or folder selected in File Explorer.
 pub fn reveal_in_file_manager(path: &std::path::Path) -> std::io::Result<()> {
     std::process::Command::new("explorer.exe")

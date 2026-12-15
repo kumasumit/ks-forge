@@ -138,6 +138,15 @@ function General() {
       <Row label={t("settings.confirmClose")} hint={platform === "macos" ? t("settings.confirmCloseHint") : t("settings.confirmCloseHintWindows")}>
         <Switch label={t("settings.confirmClose")} checked={s.confirmClose} onChange={(v) => set({ confirmClose: v })} />
       </Row>
+      {platform === "macos" && !s.fullDiskAccessTipSeen && (
+        <div className="fda-tip" role="note">
+          <span>{t("privacy.tip")}</span>
+          <div className="button-row">
+            <button className="button sm" onClick={() => void api.openPrivacySettings()}>{t("privacy.open")}</button>
+            <button className="button sm" onClick={() => set({ fullDiskAccessTipSeen: true })}>{t("privacy.tipDismiss")}</button>
+          </div>
+        </div>
+      )}
       <Row label={t("settings.confirmTypedDeletes")} hint={t("settings.confirmTypedDeletesHint")}>
         <Switch label={t("settings.confirmTypedDeletes")} checked={s.confirmTypedDeletes} onChange={(v) => set({ confirmTypedDeletes: v })} />
       </Row>

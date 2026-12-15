@@ -182,6 +182,8 @@ export interface State {
   toast: string | null;
   fixHint: FixHint | null;
   deleteConfirm: DeleteConfirm | null;
+  /** macOS: the last failed command was stopped by privacy protection (D52). */
+  privacyHint: { paneId: string } | null;
   fontDelta: number;
   revision: number;
   // Project Folder Tree & Preview
@@ -272,6 +274,7 @@ export class App {
       toast: null,
       fixHint: null,
       deleteConfirm: null,
+      privacyHint: null,
       fontDelta: 0,
       revision: 0,
       sidebarOpen: false,
@@ -563,7 +566,7 @@ export class App {
       focused: () => this.focusPane(id),
       contextMenu: (x, y) => this.paneMenu(id, x, y),
       error: (e) => this.showToast(errorText(e)),
-      commandFinished: ({ command, cwd: cmdCwd, ms, code, shell }) => {
+      commandFinished: ({ command, cwd: cmdCwd, ms, code, shell, privacyBlock }) => {
         if (command && !session.incognito) {
           void api.historyRecord(command, cmdCwd, code, ms, shell, this.state.settings.historyMaxEntries).catch(() => {});
         }
@@ -574,6 +577,7 @@ export class App {
         this.armedDeletes.delete(id);
         void this.commandFinished(session, ms, code);
         if (code !== 0 && command) void this.offerSplitPathFix(id, command, cmdCwd, shell);
+        if (privacyBlock && this.state.platform === "macos") this.set({ privacyHint: { paneId: id } });
       },
       userInput: (data) => this.maybeBroadcastInput(id, data),
       promptInputChanged: (line) => this.onPromptInputChanged(id, line),
@@ -1107,6 +1111,7 @@ export class App {
   private onPromptInputChanged(paneId: string, line: string): void {
     if (paneId !== this.tab?.active) return;
     if (line && this.state.fixHint) this.set({ fixHint: null });
+    if (line && this.state.privacyHint) this.set({ privacyHint: null });
     const armed = this.armedDeletes.get(paneId);
     if (armed) {
       if (line) armed.seen = true;
@@ -1208,6 +1213,15 @@ export class App {
     this.set({ fixHint: { paneId, original: command, fixed: rows[1].command, cls, rows, selected: 0, cwd } });
   }
 
+  dismissPrivacyHint(): void {
+    if (this.state.privacyHint) this.set({ privacyHint: null });
+  }
+
+  openPrivacySettings(): void {
+    this.set({ privacyHint: null });
+    void api.openPrivacySettings().catch((e) => this.showToast(errorText(e)));
+  }
+
   dismissFixHint(): void {
     if (this.state.fixHint) this.set({ fixHint: null });
   }
@@ -1276,6 +1290,11 @@ export class App {
     if (isEnterKey(e) && this.state.overlay === "none" && this.state.deleteConfirm === null) {
       const session = this.sessions.get(paneId);
       if (session && this.interceptDeleteEnter(paneId, session, e)) return true;
+    }
+    if (this.state.privacyHint?.paneId === paneId && e.key === "Escape") {
+      e.preventDefault();
+      this.dismissPrivacyHint();
+      return true;
     }
     const hint = this.state.fixHint;
     if (hint && hint.paneId === paneId && this.state.overlay === "none") {

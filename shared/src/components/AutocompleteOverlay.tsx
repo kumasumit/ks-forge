@@ -15,18 +15,19 @@ export function AutocompleteOverlay({ session }: { session: Session }) {
   const ac = s.autocomplete;
   const active = ac.paneId === session.id && s.overlay === "none" && (!!ac.ghostSuffix || (ac.popupOpen && ac.items.length > 0));
   const hint = s.fixHint && s.fixHint.paneId === session.id && s.overlay === "none" ? s.fixHint : null;
+  const privacy = s.privacyHint && s.privacyHint.paneId === session.id && s.overlay === "none" && !hint ? s.privacyHint : null;
   const [rect, setRect] = useState<CursorRect | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
-    if (!active && !hint) {
+    if (!active && !hint && !privacy) {
       setRect(null);
       return;
     }
     setRect(session.getCursorRect());
-  }, [active, hint, ac.line, ac.ghostSuffix, ac.items.length, s.revision, session]);
+  }, [active, hint, privacy, ac.line, ac.ghostSuffix, ac.items.length, s.revision, session]);
 
-  if ((!active && !hint) || !rect) return null;
+  if ((!active && !hint && !privacy) || !rect) return null;
 
   const font = fontStack(s.settings.fontFamily, s.platform);
   const hostEl = hostRef.current?.parentElement;
@@ -42,6 +43,17 @@ export function AutocompleteOverlay({ session }: { session: Session }) {
 
   return (
     <div ref={hostRef} className="ac-layer" aria-live="polite">
+      {privacy && !active && (
+        <div className="ac-fix ac-privacy" role="alert" style={{ left: `${popupLeft}px`, top: `${rect.top + rect.cellHeight + 4}px`, maxWidth: `${hostW - 16}px` }}>
+          <span>{t("privacy.blocked")}</span>
+          <button type="button" className="ac-fix-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => app.openPrivacySettings()}>
+            {t("privacy.open")}
+          </button>
+          <button type="button" className="ac-fix-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => app.dismissPrivacyHint()}>
+            {t("common.close")}
+          </button>
+        </div>
+      )}
       {hint && !active && hint.rows.length === 0 && (
         <div className="ac-fix" role="status" style={{ left: `${popupLeft}px`, top: `${rect.top + rect.cellHeight + 4}px`, maxWidth: `${hostW - 16}px` }}>
           <span className="muted">{t("ac.fixHint")}</span>

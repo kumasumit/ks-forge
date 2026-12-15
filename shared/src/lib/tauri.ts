@@ -239,6 +239,7 @@ export const api = {
   historyRecent: (limit = 100) => invoke<HistoryEntry[]>("history_recent", { limit }),
   historyClear: () => invoke<void>("history_clear"),
   historyImportShells: () => invoke<number>("history_import_shells"),
+  openPrivacySettings: () => invoke<void>("open_privacy_settings"),
   deletePlan: (cwd: string, target: string) => invoke<DeletePlan>("delete_plan", { cwd, target }),
   deleteRun: (cwd: string, target: string, kind: string, mode: "trash" | "permanent") => invoke<void>("delete_run", { cwd, target, kind, mode }),
   completePaths: (cwd: string, partial: string, dirsOnly = false, limit = 80) =>

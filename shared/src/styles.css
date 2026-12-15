@@ -406,3 +406,4 @@ input[type="color"] { width: 36px; height: 26px; padding: 0; border: 1px solid v
 .ac-fix-row.danger .ac-fix-what, .ac-fix-row.danger .ac-label { color: var(--danger); }
 .delete-confirm .dialog-buttons { flex-wrap: wrap; }
 .delete-confirm .delete-warning { margin-bottom: 14px; }
+.fda-tip { display: grid; gap: 6px; margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--hover); line-height: 1.45; }

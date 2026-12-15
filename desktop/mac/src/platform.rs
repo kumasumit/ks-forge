@@ -42,6 +42,11 @@ pub fn trash_item(path: &std::path::Path) -> Result<(), crate::msg::Msg> {
         .map_err(|e| crate::msg!("error.trashFailed", detail = e.localizedDescription()))
 }
 
+/// Opens System Settings at Privacy & Security, Full Disk Access.
+pub fn open_privacy_settings() -> std::io::Result<()> {
+    std::process::Command::new("open").arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles").spawn().map(|_| ())
+}
+
 /// The blur behind a translucent terminal.
 pub fn blur_effects() -> WindowEffectsConfig {
     WindowEffectsConfig { effects: vec![WindowEffect::UnderWindowBackground], state: Some(tauri::utils::WindowEffectState::Active), ..Default::default() }
