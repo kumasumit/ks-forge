@@ -9,7 +9,22 @@ tags: [plan, progress]
 
 ## FG-009: names with spaces in autocomplete, split-path hint (2026-12-15)
 
-- Autocomplete offers a name with a space or special character escaped and quoted (zsh, bash) or quoted only (PowerShell, Command Prompt), completes inside an opened quote and after `\ `; a failed `cd KS Project` shows the quoted command (Tab inserts it, Esc dismisses; never run). Checked by `shared/test/{completer,cmdLexer,spaceFix}.test.ts`, `complete.rs` and the self-test. Not yet checked on Windows hardware.
+- Autocomplete offers a name with a space or special character escaped and quoted (zsh, bash) or quoted only (PowerShell, Command Prompt), completes inside an opened quote and after `\ `; a failed `cd KS Project` shows the quoted command (Tab inserts it, Esc dismisses; never run). Checked by `shared/test/{completer,cmdLexer,spaceFix}.test.ts`, `complete.rs` and the self-test.
+
+## Device test of FG-009 DEV build, run 49446506676 (2026-12-15)
+
+DEV build 0.4.2 from `dbd0d93` (contains FG-009 `ef1a58d` and the lexer follow-up `d9a2a13`); no `SHA256SUMS` was in the run's `mac`/`windows` artifacts (the publish job makes it), so the installers were hashed locally and on the laptop only (Windows setup SHA-256 `dff60bca...a422`, equal on both).
+
+- **Mac (DEV app in `~/Applications/aiDevTest`):** self-test PASS. Checks 1, 2, 3, 5 NOT RUN: computer-use clicks were refused ("user interrupt") on the DEV window, so no GUI step was done and no step screenshots exist.
+- **Windows laptop (Sumit-PC), per-user DEV setup:** `fg-checks.ps1` PASS (silent install, DEV identity, self-test PASS, production data unchanged). Interactive checks by a scripted Session 1 task (SendKeys, window screenshots, DEV data folder only, test folder `C:\ks-windows-test\forge\KS Project`):
+  - 1 install and launch: PASS. Language Hindi (set in the DEV `settings.json`, not through the drop-down) and English: PASS. Dark theme: PASS (a Light screenshot was taken once, not checked again). The Settings drop-downs themselves: NOT RUN.
+  - 2 zsh rows `KS\ Project/` and `"KS Project"/`: NOT RUN (zsh is Mac only).
+  - 3 `cd KS Project` fails and the "Did you mean" bar appears, Tab inserts `cd 'KS Project'` without running: PASS in PowerShell (English and Hindi). Enter then works: shell run by the script, bar behaviour PASS. In Command Prompt `cd KS Project` succeeds on its own, so no bar: expected, n/a.
+  - 4 PowerShell: one path row `'KS Project/'` PASS; `cd 'KS Project\'` works PASS; `C:\Program Files (x86)\` completes (rows listed, `cd` works) PASS. Command Prompt: no popup rows appeared; Tab completes to `cd "KS Project"` (works) PASS for the result, the one-row popup NOT VERIFIED.
+  - 5 Hindi: hint bar ("क्या आपका मतलब यह था", "Tab से डालें · Esc बंद करें") and the row tag ("उद्धरण चिह्न में") in Hindi, nothing cut off in the bar: PASS. Hindi Settings menu: PASS.
+- **Defects seen (not fixed here):** (a) the PowerShell row `'KS Project/'` is tagged "in double quotes" although it is single-quoted, and uses `/` not `\` on Windows; (b) long names in the `C:\Program Files (x86)\` popup are cut with an ellipsis (width), fine but not Hindi-checked; (c) the autocomplete popup is cut at the pane edge when a pane is narrow (seen in the first run).
+- **Layout bug (owner confirmed on Mac and Windows; another agent fixes it as FG-010, code not touched here):** after a first launch the restored session `session.json` (left in the DEV data folder by the self-test: 3 panes) drew the second and third panes floating and clipped at the lower right, also after resizing the window. With `session.json` deleted the launch was clean. Screenshots: `/private/tmp/claude-501/s/182037840222/scratchpad/forge-dev/shots-mac/launch-clipped-pane.png`, Windows `.../shots-win-run3/fg-en-powershell-forge-night-01b-after-resize.png` (clipped) and `.../shots-win/` (clean runs).
+- Not verified: Mac GUI checks, zsh rows, new-tab layout recapture, cmd popup, Settings drop-down Language/Theme, update check.
 
 ## AST-055 review fixes: `fg-checks.ps1` DEV-only, recipe names (2026-12-15)
 
