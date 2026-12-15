@@ -7,6 +7,14 @@ tags: [plan, progress]
 
 # Progress
 
+## 0.5.0 DEV passes on Windows and builds on Mac (2026-12-16, `2bc6e1e`, run 49652701514)
+
+- **Windows laptop (real Windows 11, Windows PowerShell 5.1):** `fg-checks.ps1` 0 failed: silent install beside the released app, self-test PASS (delete flow with the real Recycle Bin, Hindi and light theme, narrow pane), released app's data unchanged. The first try on `e3709e4` found FG-025.
+- **GitHub:** the Release rehearsal's Windows job (PowerShell 7 and Windows PowerShell) and Mac job passed. Nothing published.
+- **Found by the self-test on Windows and fixed:** FG-022 raw `\\?\` path, FG-023 blanks after erased text, FG-025 long command cut off. **Open:** FG-024, Command Prompt has no shell integration, so no delete confirmation there and Settings does not say so (owner to choose).
+- **Not checked:** Move to Recycle Bin for network and WSL folders (the path conversion is in place, not run on a real one); PowerShell 7 on the laptop (not installed there); a Mac build signed with the suite certificate (no certificate yet).
+- **Before the 0.5.0 release:** certificate and two secrets (owner, [Mac signing](mac-signing.md)), the two-build Full Disk Access check, Hindi review (owner), FG-024 choice (owner), release approval (owner).
+
 ## FG-018 to FG-021: the self-test proves the delete flow in the real app (2026-12-16, local macOS DEV build, ks-utility v0.31.2)
 
 - **What runs:** `shared/src/lib/selftestDelete.ts`, called last by `selftest.ts`, drives the real window and real shell with DOM events (keydown, paste, click on the dialog's buttons; no computer use): a failed split-path delete shows the drop-down ("Keep as typed" first and selected), picking the delete row only types; Enter opens the confirmation with Cancel focused (`document.activeElement`) and the right counts; Cancel and Escape leave the folder and the line, and the shell ran nothing; Move to Trash through the app's command; Delete permanently removes only the target (its sibling stays); a paste of ` ; rm -rf <target>` plus a line break, after a suggestion, is refused with the message (the terminal's wrapped-paste mode is switched off for the step: the form of a shell that does not ask for it, as on Windows consoles); "Also confirm deletes I type" off runs a typed delete, on asks (set back); the autocomplete popup and the drop-down stay inside a 138 px pane; in Hindi and the light theme the dialog and drop-down have no scroll/client overflow and no English text from the language file (language and theme set back). macOS: zsh and bash; Windows (not run here): PowerShell and cmd, same steps with their own delete words.
@@ -14,7 +22,7 @@ tags: [plan, progress]
 - **Defects found and fixed (small, clear):** FG-019 autocomplete never ran at macOS zsh and bash prompts (`pty.rs`: zle and readline turn echo off; only echo off with ICANON on is a password prompt); FG-020 a late suggestion appeared over the drop-down (`app.ts`); FG-021 the drop-down opened below the cursor even at the bottom of a pane and was cut off (`acLayout.ts`, `AutocompleteOverlay.tsx`).
 - **Bite test (local, restored):** guard `refuse` changed to `allow`: self-test FAIL at "paste refused message"; `guardWrite` made to always allow: FAIL at "delete confirmation".
 - **Checks:** `npm run build`, `npm test` (107), `test:lang`, `cargo test`, `cargo clippy -D warnings`, `node --test scripts/test/` (31), suite-check OK. DEV app rebuilt and installed to `~/Applications/aiDevTest/`; self-test PASS 3 of 3, about 24 s each (before: about 13 s).
-- **Not proven:** everything on Windows (PowerShell and cmd flows, the Recycle Bin, ConPTY paste, `\\?\` paths); the real GUI paste route is a constructed paste event (the same listener) and the paste step turns wrapped paste off by writing to the terminal; the macOS Trash was checked through the app's own cleanup count (the shell may not list `~/.Trash`).
+- **Not proven at that time (Windows: see the entry above):** the real GUI paste route is a constructed paste event (the same listener) and the paste step turns wrapped paste off by writing to the terminal; the macOS Trash was checked through the app's own cleanup count (the shell may not list `~/.Trash`).
 
 ## Local Mac DEV build of 0.5.0 from `3d45564` (2026-12-16; local build, NOT CI's: the CI `mac` job for run 49631697744 never ran)
 
