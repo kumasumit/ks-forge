@@ -7,13 +7,21 @@ tags: [plan, progress]
 
 # Progress
 
+## v0.5.0 released for macOS and Windows (2026-12-16 05:30 IST, `6b7cf59`, run 49660939599)
+
+- **Full Disk Access survives an update (D52):** two signed DEV builds (0.4.2 `e1226ce`, then 0.5.0 `6b7cf59`) have the same designated requirement and different cdhash. The owner granted access to the first by hand; the second replaced it in place and read `~/Downloads` with no new grant (an automatic check run inside the app). Not done: the ad hoc baseline (step 8 of [Mac signing](mac-signing.md)) and an in-app update between two signed builds (a DEV build refuses in-app updates).
+- **Windows laptop:** `fg-checks.ps1` 0 failed on the same 0.5.0 DEV build. CI 49658274213 green on both systems.
+- **Public files checked:** SHA-256, attestations, and the Mac app's signature (`com.ks.forge`, suite certificate).
+- **Release run:** needed five attempts. The tag was pushed before `main` had moved (the check refused it; `main` was then fast-forwarded, the tag never moved); twice no Mac runner took a job; a draft re-run failed on the run's own leftover `release-files` artifact, deleted with the owner's yes.
+- **Open:** the in-app update from 0.4.1 to 0.5.0 on the owner's computers (macOS asks for the grant once more, as expected).
+
 ## 0.5.0 DEV passes on Windows and builds on Mac (2026-12-16, `2bc6e1e`, run 49652701514)
 
 - **Windows laptop (real Windows 11, Windows PowerShell 5.1):** `fg-checks.ps1` 0 failed: silent install beside the released app, self-test PASS (delete flow with the real Recycle Bin, Hindi and light theme, narrow pane), released app's data unchanged. The first try on `e3709e4` found FG-025.
 - **GitHub:** the Release rehearsal's Windows job (PowerShell 7 and Windows PowerShell) and Mac job passed. Nothing published.
 - **Found by the self-test on Windows and fixed:** FG-022 raw `\\?\` path, FG-023 blanks after erased text, FG-025 long command cut off. **Open:** FG-024, Command Prompt has no shell integration, so no delete confirmation there (later the same day: Settings says so on Windows, owner choice).
 - **Not checked:** Move to Recycle Bin for network and WSL folders (the path conversion is in place, not run on a real one); PowerShell 7 on the laptop (not installed there); a Mac build signed with the suite certificate (no certificate yet).
-- **Before the 0.5.0 release:** done by the owner: certificate and two secrets ([Mac signing](mac-signing.md)), Hindi review (two texts changed), FG-024 choice. Left: the two-build Full Disk Access check, release approval (owner).
+- **Before the 0.5.0 release:** done by the owner: certificate and two secrets ([Mac signing](mac-signing.md)), Hindi review (two texts changed), FG-024 choice. All done; released the same day.
 
 ## FG-018 to FG-021: the self-test proves the delete flow in the real app (2026-12-16, local macOS DEV build, ks-utility v0.31.2)
 
